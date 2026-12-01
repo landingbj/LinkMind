@@ -1832,7 +1832,10 @@ function loadModelSelect(nav) {
                         }
                         return a.model.localeCompare(b.model);
                     });
-                if (consoleDefaultModel) {
+                const hasActiveModel = modelInfos.some(function (info) {
+                    return info.activate;
+                });
+                if (consoleDefaultModel && !hasActiveModel) {
                     const hasDefault = modelInfos.some(function (info) {
                         return info.model === consoleDefaultModel;
                     });
@@ -1894,10 +1897,66 @@ function getModeList(type) {
                     resolve({ models: [], consoleDefaultModel: '' });
                     return;
                 }
-                resolve(parseModelsResult(reponse.data));
+                const preferenceModels = parseModelsResult(reponse.data);
+                if (type !== 'llm') {
+                    resolve(preferenceModels);
+                    return;
+                }
+                loadLlmCatalog(preferenceModels).then(resolve);
             },
             error: function () {
                 resolve({ models: [], consoleDefaultModel: '' });
+            }
+        });
+    });
+}
+
+function loadLlmCatalog(preferenceModels) {
+    return new Promise(function (resolve) {
+        $.ajax({
+            type: 'GET',
+            dataType: 'json',
+            url: 'v1/models',
+            success: function (response) {
+                const catalog = response && Array.isArray(response.data) ? response.data : [];
+                if (catalog.length === 0) {
+                    resolve(preferenceModels);
+                    return;
+                }
+
+                const configuredById = new Map();
+                preferenceModels.models.forEach(function (modelInfo) {
+                    if (modelInfo && typeof modelInfo.model === 'string') {
+                        configuredById.set(modelInfo.model, modelInfo);
+                    }
+                });
+
+                const models = [];
+                catalog.forEach(function (catalogModel) {
+                    const modelId = catalogModel && catalogModel.id;
+                    if (!modelId || configuredById.has(modelId)) {
+                        return;
+                    }
+                    models.push({
+                        model: modelId,
+                        enabled: true,
+                        company: '',
+                        description: ''
+                    });
+                });
+
+                // Keep explicitly configured aliases and any saved selection
+                // even if the catalog endpoint is temporarily incomplete.
+                configuredById.forEach(function (modelInfo) {
+                    models.push(modelInfo);
+                });
+                resolve({
+                    models: models,
+                    consoleDefaultModel: preferenceModels.consoleDefaultModel
+                });
+            },
+            error: function () {
+                resolve(preferenceModels);
             }
         });
     });

@@ -3002,6 +3002,12 @@ body.home-mode #introduces {
 /* ===== LinkMind 首页现代化视觉重构 ===== */
 body.home-mode #item-content {
     background: #fff !important;
+    /* The home screen hides the absolute chat composer. Do not retain the
+       chat-only bottom reservation, otherwise it becomes a blank scrollable
+       block below the summary cards. */
+    height: 100%;
+    padding-bottom: 0;
+    scroll-padding-bottom: 0;
 }
 
 body.home-mode #topTitle {

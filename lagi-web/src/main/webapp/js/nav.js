@@ -1842,9 +1842,12 @@ function loadModelSelect(nav) {
                         }
                     }
                 }
+                const optionHtml = modelInfos.length > 0
+                    ? genModelOptions(modelInfos)
+                    : `<option value="" selected disabled>${tFnNav('models.notConfigured', '未配置可用模型')}</option>`;
                 const selectHtml = `
-            <select class = "model-select" name="${modelType}">
-                ${genModelOptions(modelInfos)}
+            <select class="model-select" name="${modelType}" aria-label="${modelType}">
+                ${optionHtml}
             </select>
             `;
                 $container.append(selectHtml);

@@ -433,16 +433,45 @@ pre .key {
 #model-prefences {
     display: none;
     font-size: 1em;
+    height: 64px;
+    padding: 8px 40px;
+    box-sizing: border-box;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
 }
 
 .model-selects {
-    width: 80%;
-    padding-left: 50px;
-    padding-top: 5px;
+    display: flex;
+    align-items: center;
+    width: min(28rem, calc(100vw - 5rem));
+    height: 100%;
+    max-width: 100%;
 }
 
-.model-selects select {
-    /* height: 2em; */
+.model-selects .model-select {
+    display: block;
+    width: 100%;
+    min-height: 40px;
+    padding: 0.5rem 2.5rem 0.5rem 0.75rem;
+    box-sizing: border-box;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    background-color: #ffffff;
+    color: #0f172a;
+    font-size: 0.95rem;
+    line-height: 1.25;
+}
+
+.model-selects .model-select option {
+    background-color: #ffffff;
+    color: #0f172a;
+}
+
+/* The selector is absolute so it stays above the chat shell. Reserve its height
+   for the sibling content while it is visible instead of covering the page. */
+#model-prefences[style*="display: block"] ~ [role="presentation"] {
+    padding-top: 64px;
+    box-sizing: border-box;
 }
 
 .model-btns {
@@ -559,7 +588,7 @@ pre .key {
     width: min(47em, 90%);
     max-width: 47em;
     margin-bottom: 0;
-    z-index: 5;
+    z-index: 10;
 }
 
 #introduces .grid {

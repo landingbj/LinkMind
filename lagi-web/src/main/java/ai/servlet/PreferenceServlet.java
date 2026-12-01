@@ -58,8 +58,24 @@ public class PreferenceServlet extends RestfulServlet {
     }
 
     private <A extends Annotation> List<ModelInfo> convert2ModelInfo(ModelService modelService, Class<A> annotationClass) {
-        String [] modelNames = {};
-        // Use the modelNames configured in the yaml file if they exist and are not empty
+        Object target = modelService;
+        if (modelService instanceof ProxyLlmAdapter) {
+            target = ((ProxyLlmAdapter) modelService).getLlmAdapter();
+        }
+
+        A annotation = target.getClass().getAnnotation(annotationClass);
+        if (annotation == null) {
+            return Collections.emptyList();
+        }
+
+        String[] modelNames = AnnotationUtil.getAnnotationValue(target.getClass(), annotationClass, "modelNames");
+        if (modelNames == null) {
+            return Collections.emptyList();
+        }
+
+        // Prefer concrete configured models. When a capability has no configured
+        // backend, retain its declared models so the UI can show an unavailable
+        // state instead of rendering an empty selector.
         String configuredModel = modelService.getModel();
         if (configuredModel != null && !configuredModel.trim().isEmpty()) {
             modelNames = Arrays.stream(configuredModel.split(","))

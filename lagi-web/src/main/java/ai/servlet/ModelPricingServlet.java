@@ -36,7 +36,7 @@ public class ModelPricingServlet extends BaseServlet {
                 }
             } else if ("list".equals(action)) {
                 relay(resp, pricingService.list(credentials, req.getParameter("provider"), req.getParameter("modelName"),
-                        positiveInt(req.getParameter("page"), 1), positiveInt(req.getParameter("pageSize"), 20)));
+                        positiveInt(req.getParameter("page"), 1), positiveInt(req.getParameter("pageSize"), 10)));
             } else if ("models".equals(action)) {
                 relay(resp, pricingService.models(credentials, req.getParameter("provider")));
             } else {

@@ -408,6 +408,7 @@
 <script src="js/tokenUsage.js?ver=${initParam.version}"></script>
 <script src="js/logs.js?ver=${initParam.version}"></script>
 <script src="js/credits.js?ver=${initParam.version}"></script>
+<script src="js/modelPricing.js?ver=${initParam.version}"></script>
 <script src="js/fence.js?ver=${initParam.version}"></script>
 <script src="js/filterConfig.js?ver=${initParam.version}"></script>
 <script src="js/login.js?ver=${initParam.version}"></script>

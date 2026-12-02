@@ -476,4 +476,12 @@
         <servlet-name>apiKey</servlet-name>
         <url-pattern>/apiKey/*</url-pattern>
     </servlet-mapping>
+    <servlet>
+        <servlet-name>modelPricing</servlet-name>
+        <servlet-class>ai.servlet.ModelPricingServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>modelPricing</servlet-name>
+        <url-pattern>/modelPricing/*</url-pattern>
+    </servlet-mapping>
 </web-app>

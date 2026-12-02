@@ -33,7 +33,8 @@ const ALWAYS_LOGIN_REQUIRED_NAV_KEYS = [
     'interactionPublish',
     'filterConfig',
     'credits',
-    'apiKeys'
+    'apiKeys',
+    'modelPricing'
 ];
 
 function isUserLoggedIn() {
@@ -624,6 +625,15 @@ promptNavs = [
                icon2: '<svg t="1774942856297" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="12923" width="16" height="16"><path d="M532.224 162.4064a12.3904 12.3904 0 0 0-5.8368 1.5872 452.7104 452.7104 0 0 1-230.4 102.4h-4.1984a29.6448 29.6448 0 0 0-29.6448 29.5936l0.3072 316.2624a307.2 307.2 0 0 0 78.6944 107.0592 445.8496 445.8496 0 0 0 201.1648 112.64 465.92 465.92 0 0 0 190.5664-117.3504 279.1936 279.1936 0 0 0 70.3488-101.6832l-0.3584-316.7744a29.6448 29.6448 0 0 0-29.6448-29.6448h-2.6112l-2.56-0.3072a441.0368 441.0368 0 0 1-230.4-102.4 13.7216 13.7216 0 0 0-5.5296-1.3824m0-44.4416a60.5696 60.5696 0 0 1 32.6656 10.24 392.9088 392.9088 0 0 0 208.4864 94.208 74.0864 74.0864 0 0 1 73.984 74.0864l0.3072 317.952c0 40.96-105.1136 206.4384-303.8208 263.8848-206.4896-43.9808-325.888-222.8224-325.888-263.8848l-0.256-317.952a74.0864 74.0864 0 0 1 74.0864-74.0864 408.1664 408.1664 0 0 0 208.3328-94.208 58.5728 58.5728 0 0 1 32.2048-10.2912z" fill="#AAAAAA" p-id="12924"></path><path d="M532.224 110.2336a68.096 68.096 0 0 1 36.8128 11.3664l0.8192 0.6144a384 384 0 0 0 203.9296 92.16 81.92 81.92 0 0 1 81.152 81.92l0.3072 317.952a266.7008 266.7008 0 0 1-79.5136 131.0208 517.12 517.12 0 0 1-229.888 140.2368l-1.8432 0.512-1.8944-0.4096a495.872 495.872 0 0 1-244.1728-135.1168 282.2144 282.2144 0 0 1-87.7568-136.2944L209.92 296.2432a81.92 81.92 0 0 1 81.2032-81.92 399.872 399.872 0 0 0 203.8784-92.16l0.6656-0.512a66.048 66.048 0 0 1 36.352-11.4176z m28.0064 23.8592a52.7872 52.7872 0 0 0-28.0064-8.4992 50.7392 50.7392 0 0 0-27.4944 8.4992 415.1296 415.1296 0 0 1-211.8144 95.9488H291.84a66.56 66.56 0 0 0-66.56 66.56l0.256 317.952c0 38.8608 119.3984 212.736 317.9008 256a501.76 501.76 0 0 0 221.184-135.5264 260.5056 260.5056 0 0 0 75.264-120.4224l-0.3072-317.952a66.56 66.56 0 0 0-66.304-66.56h-0.9728a399.36 399.36 0 0 1-212.1216-95.9488z m-27.9552 20.48a21.248 21.248 0 0 1 8.6016 2.0992l0.9216 0.4096 0.768 0.6656a432.2304 432.2304 0 0 0 226.3552 100.864l2.048 0.256h2.0992a37.4272 37.4272 0 0 1 37.3248 37.2736L810.752 614.4l-0.5632 1.3824a288.6656 288.6656 0 0 1-71.8336 104.4992 475.4944 475.4944 0 0 1-193.5872 119.1424l-2.0992 0.6656-2.1504-0.5632a454.1952 454.1952 0 0 1-204.4928-114.2784 317.0304 317.0304 0 0 1-80.4864-109.6192l-0.6656-1.4848-0.3072-317.9008a37.4272 37.4272 0 0 1 37.2736-37.2736h3.3792a444.3648 444.3648 0 0 0 226.3552-100.7616l0.5632-0.4608 0.6144-0.3584a20.1216 20.1216 0 0 1 9.472-2.6112z m1.3824 15.6672a4.3008 4.3008 0 0 0-3.0208 0A459.7248 459.7248 0 0 1 297.0112 273.92l-3.1744 0.256h-2.0992a22.016 22.016 0 0 0-21.9648 21.9136l0.3072 314.624a301.6192 301.6192 0 0 0 76.0832 102.912l0.3072 0.256a438.784 438.784 0 0 0 195.584 110.0288 460.0832 460.0832 0 0 0 185.344-114.7392l0.3072-0.256a273.2032 273.2032 0 0 0 67.8912-97.536l-0.3584-315.2384a22.016 22.016 0 0 0-21.9648-21.9648h-3.5328l-2.56-0.3072a447.5392 447.5392 0 0 1-233.6256-103.5264z" fill="#AAAAAA" p-id="12925"></path><path d="M532.48 328.0384a66.56 66.56 0 1 0 66.56 66.56 66.56 66.56 0 0 0-66.56-66.56m0-44.4416A111.1552 111.1552 0 1 1 421.376 394.752a111.1552 111.1552 0 0 1 111.104-111.1552z" fill="#AAAAAA" p-id="12926"></path><path d="M532.48 275.9168a118.8352 118.8352 0 1 1-118.8352 118.784 118.9376 118.9376 0 0 1 118.8864-118.784z m0 222.3104a103.4752 103.4752 0 1 0 0-206.9504 103.4752 103.4752 0 0 0 0 206.9504z m0-177.8176A74.3424 74.3424 0 1 1 458.1376 394.752 74.5472 74.5472 0 0 1 532.48 320.512z m0 133.12a58.9824 58.9824 0 1 0-58.9824-58.9824A59.0848 59.0848 0 0 0 532.48 453.632z" fill="#AAAAAA" p-id="12927"></path><path d="M532.48 701.2352a22.2208 22.2208 0 0 1-22.2208-22.2208V485.6832a22.2208 22.2208 0 1 1 44.4416 0v193.3312a22.2208 22.2208 0 0 1-22.2208 22.2208z" fill="#AAAAAA" p-id="12928"></path><path d="M532.48 708.9152a29.952 29.952 0 0 1-29.9008-29.9008V485.6832a29.9008 29.9008 0 0 1 59.8016 0v193.3312a29.952 29.952 0 0 1-29.9008 29.9008z m0-237.7728a14.5408 14.5408 0 0 0-14.5408 14.5408v193.3312a14.5408 14.5408 0 0 0 29.0816 0V485.6832a14.5408 14.5408 0 0 0-14.5408-14.5408z" fill="#AAAAAA" p-id="12929"></path><path d="M603.5456 657.7152h-65.7408a22.2208 22.2208 0 0 1 0-44.4416h65.536a22.2208 22.2208 0 1 1 0 44.4416z" fill="#AAAAAA" p-id="12930"></path><path d="M603.5456 665.3952h-65.7408a29.9008 29.9008 0 0 1 0-59.8016h65.536a29.9008 29.9008 0 0 1 0 59.8016z m-65.7408-44.4416a14.5408 14.5408 0 1 0 0 29.0816h65.536a14.5408 14.5408 0 1 0 0-29.0816z" fill="#AAAAAA" p-id="12931"></path></svg>',
                prompt: '用于创建和管理 API 密钥。',
                operation: '点击后可新增、查看和删除密钥。'
+           },
+           {
+               id: 22,
+               key: 'modelPricing',
+               title: '模型价格管理',
+               icon1: '<span style="font-size:16px;line-height:16px;">¥</span>',
+               icon2: '<span style="font-size:16px;line-height:16px;">¥</span>',
+               prompt: '用于维护 SaaS 模型调用的计费价格。',
+               operation: '仅 LinkMind 管理员可维护计费价格。'
            }
         ]
     }
@@ -2012,6 +2022,7 @@ function backToChat() {
     $('#request-logs-container').remove();
     $('#credits-container').remove();
     $('#api-keys-container').remove();
+    $('#model-pricing-container').remove();
     $('#fence-container').remove();
     $('#filter-config-container').remove();
 }
@@ -2046,12 +2057,13 @@ function getPromptDialog(id, subId) {
     const isRequestLogsPage = $('#request-logs-container').length > 0;
     const isCreditsPage = $('#credits-container').length > 0;
     const isApiKeysPage = $('#api-keys-container').length > 0;
+    const isModelPricingPage = $('#model-pricing-container').length > 0;
     const isFencePage = $('#fence-container').length > 0;
     const isFilterConfigPage = $('#filter-config-container').length > 0;
     
     // 如果当前在特殊页面，且要切换到其他子菜单，先重置状态
-    if ((isTokenUsagePage || isRequestLogsPage || isCreditsPage || isApiKeysPage || isFencePage || isFilterConfigPage)
-        && subId !== 14 && subId !== 15 && subId !== 16 && subId !== 18 && subId !== 19 && subId !== 20) {
+    if ((isTokenUsagePage || isRequestLogsPage || isCreditsPage || isApiKeysPage || isModelPricingPage || isFencePage || isFilterConfigPage)
+        && subId !== 14 && subId !== 15 && subId !== 16 && subId !== 18 && subId !== 19 && subId !== 20 && subId !== 22) {
         // 清空特殊页面状态
         $('#item-content').empty();
         // 重置所有可能被隐藏/修改的元素
@@ -2095,6 +2107,11 @@ function getPromptDialog(id, subId) {
     }
     if (subId === 20) {
         loadApiKeysPage();
+        setLeafNavActiveByNavId(subId);
+        return;
+    }
+    if (subId === 22) {
+        loadModelPricingPage();
         setLeafNavActiveByNavId(subId);
         return;
     }
@@ -2555,7 +2572,29 @@ function loadNavBar() {
         event.stopPropagation();
         openAgentImportDialog();
     });
+    if (typeof window.refreshModelPricingNavVisibility === 'function') {
+        window.refreshModelPricingNavVisibility();
+    }
 }
+
+/** The SaaS billing-price menu is server-authorized rather than client-role controlled. */
+window.refreshModelPricingNavVisibility = function refreshModelPricingNavVisibility() {
+    var $entry = $('#nav_body .file-item[data-nav-id="22"]');
+    if (!$entry.length) {
+        return;
+    }
+    $entry.hide();
+    $.ajax({
+        type: 'GET',
+        url: '/modelPricing/authorization',
+        cache: false,
+        success: function(res) {
+            if (res && res.status === 'success' && res.data === true) {
+                $('#nav_body .file-item[data-nav-id="22"]').show();
+            }
+        }
+    });
+};
 
 function loadInteractionMenuSettings() {
     if (typeof $ === 'undefined' || !$.ajax) {

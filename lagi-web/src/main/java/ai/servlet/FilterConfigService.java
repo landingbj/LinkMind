@@ -17,6 +17,10 @@ public class FilterConfigService {
         return ai.config.FilterConfigService.list();
     }
 
+    public static List<FilterConfig> effectiveList() {
+        return ai.config.FilterConfigService.effectiveList();
+    }
+
     static List<FilterConfig> cachedList() {
         return ai.config.FilterConfigService.cachedList();
     }

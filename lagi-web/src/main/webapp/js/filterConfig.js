@@ -1,5 +1,7 @@
 let filterConfigData = [];
 let filteredConfigData = [];
+let filterCurrentPage = 1;
+const FILTER_PAGE_SIZE = 10;
 const tTextFilter = window.tText || ((s) => s);
 const tHtmlFilter = window.tHtml || ((s) => s);
 
@@ -63,35 +65,92 @@ function getFilterConfigErrorMessage(response, fallback) {
     return response.errorMsg || response.msg || (response.message && response.message !== 'failed' ? response.message : null) || fallback || tTextFilter('未知错误');
 }
 
+function getFilterSourceMeta(filter) {
+    const source = filter && filter.source ? filter.source : 'database';
+    if (source === 'database') {
+        return {label: '数据库', color: '#0f766e', background: '#ccfbf1', readOnly: false};
+    }
+    if (source === 'lagi.yml') {
+        return {label: 'lagi.yml 配置', color: '#1d4ed8', background: '#dbeafe', readOnly: true};
+    }
+    return {label: source + ' 内置配置', color: '#7c3aed', background: '#ede9fe', readOnly: true};
+}
+
 function loadFilterConfigPage() {
     $('#queryBox').hide();
     $('#footer-info').hide();
     $('#introduces').hide();
     $('#topTitle').hide();
     $('#item-content').show();
-    $('#item-content').css('height', 'calc(100vh - 60px)');
-    $('#item-content').css('overflow-y', 'auto');
+    $('#item-content').css({height: 'calc(100vh - 60px)', overflow: 'hidden'});
     hideBallDiv();
     const html = `
-        <div id="filter-config-container" style="padding: 20px; min-height: 100%; background: #fff; overflow-y: auto;">
-            <div style="margin-bottom: 20px;">
-                <h2 style="margin-bottom: 10px;">安全配置管理</h2>
-                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                    <button onclick="showAddFilterDialog()" style="padding: 8px 16px; background: #1296db; color: white; border: none; border-radius: 4px; cursor: pointer;">新增过滤器</button>
-                    <input type="text" id="searchInput" placeholder="搜索过滤器..." style="padding: 8px 12px; border: 1px solid #ddd; border-radius: 4px; flex: 1; min-width: 200px;" onkeyup="filterConfigList()" />
-                    <select id="filterType" onchange="filterConfigList()" style="padding: 8px 12px; border: 1px solid #ddd; border-radius: 4px;">
+        <style>
+            #filter-config-container { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; padding: 24px; overflow: hidden; background: #f7f8fb; color: #182230; }
+            .filter-config-header, .filter-config-toolbar, .filter-config-table-card { width: 100%; max-width: 1680px; margin-left: auto; margin-right: auto; }
+            .filter-config-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+            .filter-config-title { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.3; }
+            .filter-config-description { margin: 7px 0 0; color: #667085; font-size: 13px; line-height: 1.6; }
+            .filter-config-primary { height: 36px; padding: 0 14px; border: 1px solid #175cd3; border-radius: 6px; background: #175cd3; color: #fff; font-size: 13px; cursor: pointer; white-space: nowrap; }
+            .filter-config-primary:hover { background: #1849a9; }
+            .filter-config-toolbar, .filter-config-table-card { border: 1px solid #e4e7ec; border-radius: 7px; background: #fff; box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+            .filter-config-toolbar { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 12px; padding: 14px 16px; box-sizing: border-box; }
+            .filter-config-field { display: flex; flex-direction: column; gap: 6px; min-width: 190px; color: #475467; font-size: 12px; font-weight: 600; }
+            .filter-config-field-search { min-width: 280px; flex: 1; }
+            .filter-config-input { box-sizing: border-box; height: 34px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 5px; background: #fff; color: #182230; font-size: 13px; }
+            .filter-config-input:focus { outline: 2px solid rgba(46,144,250,.18); border-color: #2e90fa; }
+            .filter-config-clear, .filter-config-page-button, .filter-config-action { height: 32px; border-radius: 5px; font-size: 12px; font-weight: 600; cursor: pointer; }
+            .filter-config-clear, .filter-config-page-button { padding: 0 11px; border: 1px solid #d0d5dd; background: #fff; color: #344054; }
+            .filter-config-clear:hover, .filter-config-page-button:hover:not(:disabled) { background: #f9fafb; }
+            .filter-config-page-button:disabled { cursor: not-allowed; background: #f9fafb; color: #98a2b3; }
+            .filter-config-table-card { overflow: hidden; }
+            .filter-config-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+            .filter-config-table th { padding: 11px 10px; border-bottom: 1px solid #e4e7ec; background: #f9fafb; color: #344054; text-align: left; font-weight: 600; white-space: nowrap; }
+            .filter-config-table td { padding: 10px; border-bottom: 1px solid #eaecf0; color: #344054; vertical-align: middle; }
+            .filter-config-table tbody tr:hover { background: #fcfcfd; }
+            .filter-config-table tbody tr:last-child td { border-bottom: 0; }
+            .filter-config-table th:nth-child(1) { width: 16%; } .filter-config-table th:nth-child(2) { width: 18%; } .filter-config-table th:nth-child(3) { width: 8%; } .filter-config-table th:nth-child(4) { width: 32%; } .filter-config-table th:nth-child(5) { width: 13%; } .filter-config-table th:nth-child(6) { width: 13%; }
+            .filter-config-type { display: block; color: #101828; font-weight: 600; } .filter-config-code { display: block; margin-top: 3px; color: #667085; font-family: Consolas, monospace; font-size: 11px; }
+            .filter-config-badge { display: inline-flex; align-items: center; min-height: 23px; padding: 0 7px; border-radius: 4px; background: #eff8ff; color: #175cd3; font-size: 12px; font-weight: 600; white-space: nowrap; }
+            .filter-config-badge.readonly { background: #f4f3ff; color: #5925dc; } .filter-config-badge.database { background: #ecfdf3; color: #027a48; }
+            .filter-config-preview { overflow: hidden; color: #475467; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+            .filter-config-count { color: #475467; font-variant-numeric: tabular-nums; white-space: nowrap; }
+            .filter-config-status { color: #667085; font-size: 12px; line-height: 1.45; } .filter-config-status.warning { color: #b54708; }
+            .filter-config-actions { display: flex; justify-content: flex-end; gap: 7px; white-space: nowrap; }
+            .filter-config-action { padding: 0 10px; border: 1px solid #d0d5dd; background: #fff; color: #344054; } .filter-config-action:hover { background: #f9fafb; }
+            .filter-config-action.edit { border-color: #b2ddff; background: #eff8ff; color: #175cd3; } .filter-config-action.edit:hover { background: #d1e9ff; }
+            .filter-config-action.delete { border-color: #fecdca; background: #fef3f2; color: #b42318; } .filter-config-action.delete:hover { background: #fee4e2; }
+            .filter-config-empty { padding: 42px !important; color: #667085 !important; text-align: center; }
+            .filter-config-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid #eaecf0; color: #667085; font-size: 13px; }
+            .filter-config-page-actions { display: flex; align-items: center; gap: 8px; } .filter-config-page-number { min-width: 80px; text-align: center; color: #475467; font-size: 12px; }
+            .filter-config-modal { display: none; position: fixed; inset: 0; z-index: 1200; align-items: center; justify-content: center; background: rgba(16,24,40,.44); }
+            .filter-config-dialog { box-sizing: border-box; width: min(780px,94vw); max-height: 86vh; padding: 20px; overflow: auto; border-radius: 8px; background: #fff; box-shadow: 0 20px 44px rgba(16,24,40,.22); }
+            .filter-config-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid #eaecf0; }
+            .filter-config-dialog-title { margin: 0; color: #101828; font-size: 18px; } .filter-config-close { padding: 0; border: 0; background: transparent; color: #667085; font-size: 22px; line-height: 1; cursor: pointer; }
+            .filter-config-detail-meta { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 16px 0; } .filter-config-detail-item { color: #667085; font-size: 12px; } .filter-config-detail-item strong { display: block; margin-bottom: 4px; color: #344054; font-size: 13px; }
+            .filter-config-detail-rules { margin-top: 12px; padding: 12px; overflow-wrap: anywhere; border: 1px solid #e4e7ec; border-radius: 5px; background: #f9fafb; color: #344054; font-family: Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
+            @media (max-width: 920px) { #filter-config-container { padding: 16px; overflow: auto; } .filter-config-header { flex-direction: column; } .filter-config-primary { width: 100%; } .filter-config-toolbar { align-items: stretch; flex-wrap: wrap; } .filter-config-field, .filter-config-field-search { min-width: 0; width: 100%; } .filter-config-table th:nth-child(5), .filter-config-table td:nth-child(5) { display: none; } }
+        </style>
+        <div id="filter-config-container">
+            <div class="filter-config-header">
+                <div><h2 class="filter-config-title">安全配置管理</h2><p class="filter-config-description">集中查看所有实际生效的规则来源。配置文件规则只读，数据库规则可在此维护。</p></div>
+                <button class="filter-config-primary" onclick="showAddFilterDialog()">新增规则</button>
+            </div>
+            <div class="filter-config-toolbar">
+                <label class="filter-config-field filter-config-field-search">搜索<input type="search" id="searchInput" class="filter-config-input" placeholder="按类型或规则内容搜索" oninput="filterConfigList()" /></label>
+                <label class="filter-config-field">规则类型<select id="filterType" class="filter-config-input" onchange="filterConfigList()">
                         <option value="">全部类型</option>
                         <option value="sensitive_input">输入敏感词</option>
                         <option value="sensitive">输出敏感词</option>
                         <option value="priority">优先级</option>
                         <option value="stopping">停止词</option>
                         <option value="continue">继续词</option>
-                    </select>
-                </div>
+                    </select></label>
+                <button class="filter-config-clear" onclick="clearFilterConfigFilters()">清除筛选</button>
             </div>
-            <div id="filterConfigList" style="display: grid; gap: 16px;">
-            </div>
+            <div class="filter-config-table-card"><table class="filter-config-table"><thead><tr><th>规则类型</th><th>来源</th><th>规则数</th><th>规则摘要</th><th>状态</th><th>操作</th></tr></thead><tbody id="filterConfigList"></tbody></table><div id="filterConfigPagination"></div></div>
         </div>
+        <div id="filterViewModal" class="filter-config-modal" onclick="if(event.target === this) { hideFilterDetails(); }"><div class="filter-config-dialog" onclick="event.stopPropagation();"><div class="filter-config-dialog-header"><h3 id="filterViewTitle" class="filter-config-dialog-title">规则详情</h3><button class="filter-config-close" title="关闭" onclick="hideFilterDetails()">x</button></div><div id="filterViewBody"></div></div></div>
         <div id="filterModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
             <div style="background: white; border-radius: 8px; padding: 24px; max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto;">
                 <h3 id="modalTitle" style="margin-bottom: 20px;">新增过滤器</h3>
@@ -143,6 +202,7 @@ function loadFilterConfigs() {
         success: function(response) {
             if (response.code === 0) {
                 filterConfigData = response.data || [];
+                filterCurrentPage = 1;
                 filteredConfigData = filterConfigData;
                 renderFilterConfigList();
             }
@@ -154,15 +214,17 @@ function loadFilterConfigs() {
 }
 
 function filterConfigList() {
-    const searchText = $('#searchInput').val().toLowerCase();
+    const searchText = ($('#searchInput').val() || '').toLowerCase();
     const filterType = $('#filterType').val();
 
     filteredConfigData = filterConfigData.filter(filter => {
-        const matchSearch = !searchText || (filter.name && filter.name.toLowerCase().includes(searchText));
+        const searchTarget = [filter.name, filter.rules, ...(filter.groups || []).map(group => group.rules || '')].join(' ').toLowerCase();
+        const matchSearch = !searchText || searchTarget.includes(searchText);
         const matchType = !filterType || filter.name === filterType;
         return matchSearch && matchType;
     });
 
+    filterCurrentPage = 1;
     renderFilterConfigList();
 }
 
@@ -170,62 +232,86 @@ function renderFilterConfigList() {
     const container = $('#filterConfigList');
     container.empty();
 
-    if (filteredConfigData.length === 0 && filterConfigData.length > 0) {
-        container.html(`<div style="text-align: center; padding: 40px; color: #999;">${tTextFilter('未找到匹配的过滤器')}</div>`);
-        return;
+    const totalRows = filteredConfigData.length;
+    const pageCount = Math.max(1, Math.ceil(totalRows / FILTER_PAGE_SIZE));
+    if (filterCurrentPage > pageCount) filterCurrentPage = pageCount;
+    const begin = totalRows ? (filterCurrentPage - 1) * FILTER_PAGE_SIZE : 0;
+    const end = Math.min(begin + FILTER_PAGE_SIZE, totalRows);
+    const dataToRender = filteredConfigData.slice(begin, end);
+
+    if (!totalRows) {
+        const emptyText = filterConfigData.length ? '未找到匹配的规则' : '暂无规则配置';
+        container.html(`<tr><td colspan="6" class="filter-config-empty">${escapeHtmlFilter(tTextFilter(emptyText))}</td></tr>`);
     }
 
-    if (filterConfigData.length === 0) {
-        container.html(`<div style="text-align: center; padding: 40px; color: #999;">${tTextFilter('暂无过滤器配置，请点击“新增过滤器”添加')}</div>`);
-        return;
-    }
-
-    const dataToRender = filteredConfigData.length > 0 ? filteredConfigData : filterConfigData;
-
-    dataToRender.forEach((filter, index) => {
-        const actualIndex = filterConfigData.findIndex(f => String(f.id || '') === String(filter.id || ''));
+    dataToRender.forEach((filter) => {
+        const actualIndex = filterConfigData.indexOf(filter);
         const filterName = filter.name || '';
         const typeMeta = getFilterTypeMeta(filterName);
-        const typeLabel = typeMeta.label ? `${tTextFilter(typeMeta.label)} (${filterName})` : filterName;
-        const typeSummaryHtml = typeMeta.summary
-            ? `<div style="margin-top: 6px; color: #666; font-size: 13px; line-height: 1.5;">${escapeHtmlFilter(tTextFilter(typeMeta.summary))}</div>`
-            : '';
+        const typeLabel = typeMeta.label || filterName;
+        const sourceMeta = getFilterSourceMeta(filter);
+        const readOnly = filter.readOnly === true || sourceMeta.readOnly;
+        const sourceBadge = `<span class="filter-config-badge ${readOnly ? 'readonly' : 'database'}">${escapeHtmlFilter(tTextFilter(sourceMeta.label))}${readOnly ? ` · ${escapeHtmlFilter(tTextFilter('只读'))}` : ''}</span>`;
+        const overriddenCount = Number(filter.overriddenRuleCount || 0);
+        const ruleCount = Number(filter.ruleCount || 0);
+        const status = overriddenCount > 0 ? (overriddenCount === ruleCount ? '已被配置文件覆盖' : `部分覆盖（${overriddenCount} 条）`) : (readOnly ? '配置文件只读' : '可编辑');
+        const preview = getFilterRulePreview(filter);
         const safeFilterId = escapeJsStringFilter(filter.id || '');
         const safeDeleteName = escapeJsStringFilter(filterName);
-        const idBadge = filter.id ? `<span style="font-size: 12px; color: #777; font-weight: normal; margin-left: 8px;">#${escapeHtmlFilter(filter.id)}</span>` : '';
-        const groupsHtml = filter.groups ? renderGroups(filter.groups) : '';
-        const rulesHtml = filter.rules ? `<div style="margin-top: 12px;"><strong>规则:</strong> <div style="margin-top: 8px; padding: 8px; background: #fff; border: 1px solid #eee; border-radius: 4px; white-space: pre-wrap;">${escapeHtmlFilter(filter.rules)}</div></div>` : '';
-        const card = `
-            <div style="background: white; border-radius: 8px; padding: 16px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                    <div>
-                        <h3 style="margin: 0;">${escapeHtmlFilter(typeLabel)}${idBadge}</h3>
-                        ${typeSummaryHtml}
-                    </div>
-                    <div>
-                        <button onclick="editFilterConfig(${actualIndex >= 0 ? actualIndex : index})" style="padding: 6px 12px; background: #1296db; color: white; border: none; border-radius: 4px; cursor: pointer; margin-right: 8px;">编辑</button>
-                        <button onclick="deleteFilterConfig('${safeFilterId}', '${safeDeleteName}')" style="padding: 6px 12px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">删除</button>
-                    </div>
-                </div>
-                ${groupsHtml}
-                ${rulesHtml}
-            </div>
-        `;
-        container.append(tHtmlFilter(card));
+        const actions = readOnly
+            ? `<button class="filter-config-action" onclick="showFilterDetails(${actualIndex})">查看</button>`
+            : `<button class="filter-config-action" onclick="showFilterDetails(${actualIndex})">查看</button><button class="filter-config-action edit" onclick="editFilterConfig(${actualIndex})">编辑</button><button class="filter-config-action delete" onclick="deleteFilterConfig('${safeFilterId}', '${safeDeleteName}')">删除</button>`;
+        container.append(tHtmlFilter(`<tr><td><span class="filter-config-type">${escapeHtmlFilter(tTextFilter(typeLabel))}</span><span class="filter-config-code">${escapeHtmlFilter(filterName)}${filter.id ? ` #${escapeHtmlFilter(filter.id)}` : ''}</span></td><td>${sourceBadge}</td><td class="filter-config-count">${ruleCount} 条</td><td><div class="filter-config-preview" title="${escapeHtmlFilter(preview)}">${escapeHtmlFilter(preview || '-')}</div></td><td><span class="filter-config-status ${overriddenCount > 0 ? 'warning' : ''}">${escapeHtmlFilter(tTextFilter(status))}</span></td><td><div class="filter-config-actions">${actions}</div></td></tr>`));
     });
+
+    $('#filterConfigPagination').html(renderFilterConfigPagination(totalRows, pageCount, begin, end));
 }
 
-function renderGroups(groups) {
-    if (!groups || groups.length === 0) return '';
-    let html = '<div style="margin-top: 12px;"><strong>分组:</strong><div style="margin-top: 8px;">';
-    groups.forEach(group => {
-        html += `<div style="padding: 8px; background: #fff; border: 1px solid #eee; border-radius: 4px; margin-bottom: 8px;">
-            <div><strong>级别:</strong> ${escapeHtmlFilter(group.level || '')}</div>
-            <div style="margin-top: 4px;"><strong>规则:</strong> <div style="margin-top: 4px; white-space: pre-wrap;">${escapeHtmlFilter(group.rules || '')}</div></div>
-        </div>`;
-    });
-    html += '</div></div>';
-    return tHtmlFilter(html);
+function getFilterRulePreview(filter) {
+    const entries = [];
+    if (filter.rules) entries.push(filter.rules);
+    (filter.groups || []).forEach(group => entries.push(group.rules || ''));
+    return entries.join('；').replace(/\s+/g, ' ').trim().slice(0, 180);
+}
+
+function renderFilterConfigPagination(totalRows, pageCount, begin, end) {
+    return `<div class="filter-config-pagination"><span>${totalRows ? `显示 ${begin + 1}-${end}，共 ${totalRows} 条` : '共 0 条'}</span><div class="filter-config-page-actions"><button class="filter-config-page-button" onclick="changeFilterConfigPage(-1)" ${filterCurrentPage <= 1 ? 'disabled' : ''}>上一页</button><span class="filter-config-page-number">第 ${filterCurrentPage} / ${pageCount} 页</span><button class="filter-config-page-button" onclick="changeFilterConfigPage(1)" ${filterCurrentPage >= pageCount ? 'disabled' : ''}>下一页</button></div></div>`;
+}
+
+function changeFilterConfigPage(delta) {
+    const pageCount = Math.max(1, Math.ceil(filteredConfigData.length / FILTER_PAGE_SIZE));
+    const nextPage = filterCurrentPage + delta;
+    if (nextPage >= 1 && nextPage <= pageCount) {
+        filterCurrentPage = nextPage;
+        renderFilterConfigList();
+    }
+}
+
+function clearFilterConfigFilters() {
+    $('#searchInput').val('');
+    $('#filterType').val('');
+    filterConfigList();
+}
+
+function showFilterDetails(index) {
+    const filter = filterConfigData[index];
+    if (!filter) return;
+    const typeMeta = getFilterTypeMeta(filter.name || '');
+    const sourceMeta = getFilterSourceMeta(filter);
+    const readOnly = filter.readOnly === true || sourceMeta.readOnly;
+    const groups = filter.groups || [];
+    const body = [
+        `<div class="filter-config-detail-meta"><div class="filter-config-detail-item"><strong>规则类型</strong>${escapeHtmlFilter(tTextFilter(typeMeta.label || filter.name || '-'))} (${escapeHtmlFilter(filter.name || '-')})</div><div class="filter-config-detail-item"><strong>来源</strong>${escapeHtmlFilter(tTextFilter(sourceMeta.label))}${readOnly ? ' · 只读' : ' · 可编辑'}</div><div class="filter-config-detail-item"><strong>规则数量</strong>${Number(filter.ruleCount || 0)} 条</div><div class="filter-config-detail-item"><strong>运行状态</strong>${Number(filter.overriddenRuleCount || 0) ? '部分或全部被配置文件覆盖' : '正常生效'}</div></div>`
+    ];
+    if (filter.rules) body.push(`<div class="filter-config-detail-item"><strong>规则</strong><div class="filter-config-detail-rules">${escapeHtmlFilter(filter.rules)}</div></div>`);
+    groups.forEach((group, groupIndex) => body.push(`<div class="filter-config-detail-item" style="margin-top:16px;"><strong>分组 ${groupIndex + 1}${group.type ? ` · ${escapeHtmlFilter(group.type)}` : ''}${group.level ? ` · 级别 ${escapeHtmlFilter(group.level)}` : ''}</strong><div class="filter-config-detail-rules">${escapeHtmlFilter(group.rules || '')}</div></div>`));
+    $('#filterViewTitle').text(tTextFilter(typeMeta.label || filter.name || '规则详情'));
+    $('#filterViewBody').html(tHtmlFilter(body.join('')));
+    $('#filterViewModal').css('display', 'flex');
+}
+
+function hideFilterDetails() {
+    $('#filterViewModal').hide();
 }
 
 let currentEditIndex = -1;
@@ -305,6 +391,10 @@ function editFilterConfig(index) {
     }
     currentEditIndex = index;
     const filter = filterConfigData[index];
+    if (filter.readOnly === true) {
+        alert(tTextFilter('配置文件来源的规则不可在页面修改'));
+        return;
+    }
     currentEditId = filter.id || null;
     $('#modalTitle').text(tTextFilter('编辑过滤器'));
     $('#filterName').val(filter.name || '');

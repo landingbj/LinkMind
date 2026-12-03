@@ -8,6 +8,7 @@ import ai.config.pojo.FilterRule;
 import ai.config.pojo.FiltersConfig;
 import ai.utils.AiGlobal;
 import ai.utils.ContinueWordUtil;
+import ai.utils.JsonFileLoadUtil;
 import ai.utils.PriorityWordUtil;
 import ai.utils.SensitiveWordUtil;
 import ai.utils.StoppingWordUtil;
@@ -33,6 +34,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -53,7 +55,14 @@ public class FilterConfigService {
     private static final Set<String> VALID_FILTER_NAMES = new HashSet<>(
             Arrays.asList("sensitive", "sensitive_input", "priority", "continue", "stopping"));
 
+    private static final String SOURCE_DATABASE = "database";
+    private static final String SOURCE_YAML = "lagi.yml";
+    private static final String SOURCE_SENSITIVE_WORD = "sensitive_word.json";
+    private static final String SOURCE_SENSITIVE_INPUT = "sensitive_input.json";
+    private static final String SOURCE_STOPPING_WORD = "stopping_word.json";
+
     public static final Map<Long, FilterConfig> filterConfigCache = new ConcurrentHashMap<>();
+    private static volatile List<FilterConfig> yamlFilterConfigs = Collections.emptyList();
 
     private FilterConfigService() {
     }
@@ -64,18 +73,21 @@ public class FilterConfigService {
 
     public static synchronized void initialize(FiltersConfig yamlFilters) {
         ensureTableExists();
+        yamlFilterConfigs = markSource(yamlFilters == null ? null : yamlFilters.getItems(), SOURCE_YAML, true);
         loadCacheFromDatabase();
-        if (filterConfigCache.isEmpty() && yamlFilters != null && yamlFilters.getItems() != null && !yamlFilters.getItems().isEmpty()) {
-            seedFromYaml(yamlFilters.getItems());
-            loadCacheFromDatabase();
-        }
-        refreshRuntimeFilters(cachedList());
+        refreshRuntimeFilters();
     }
 
     public static List<FilterConfig> list() {
         ensureTableExists();
         loadCacheFromDatabase();
-        return cachedList();
+        return visibleFilters();
+    }
+
+    public static List<FilterConfig> effectiveList() {
+        ensureTableExists();
+        loadCacheFromDatabase();
+        return resolveEffectiveFilters();
     }
 
     public static List<FilterConfig> cachedList() {
@@ -95,6 +107,182 @@ public class FilterConfigService {
             return leftId.compareTo(rightId);
         });
         return result;
+    }
+
+    /**
+     * The page must expose every source that can influence filtering. Database
+     * entries remain separate so an operator can tell an editable rule from a
+     * packaged or deployment configuration rule.
+     */
+    private static List<FilterConfig> visibleFilters() {
+        List<FilterConfig> result = new ArrayList<>();
+        result.addAll(copyWithSource(yamlFilterConfigs, SOURCE_YAML, true));
+        result.addAll(bundledJsonFilters());
+
+        List<FilterConfig> database = copyWithSource(cachedList(), SOURCE_DATABASE, false);
+        markOverriddenDatabaseRules(database, configuredFilters());
+        result.addAll(database);
+        return result;
+    }
+
+    /**
+     * Source priority is deployment YAML, packaged defaults, then editable
+     * database rules. Duplicate regular expressions are kept only from the
+     * first source, so the runtime follows the same precedence shown in UI.
+     */
+    private static List<FilterConfig> resolveEffectiveFilters() {
+        List<FilterConfig> candidates = new ArrayList<>();
+        candidates.addAll(copyWithSource(yamlFilterConfigs, SOURCE_YAML, true));
+        candidates.addAll(bundledJsonFilters());
+        candidates.addAll(copyWithSource(cachedList(), SOURCE_DATABASE, false));
+
+        Map<String, FilterConfig> effective = new LinkedHashMap<>();
+        Map<String, Set<String>> seenRules = new LinkedHashMap<>();
+        for (FilterConfig candidate : candidates) {
+            if (candidate == null || !VALID_FILTER_NAMES.contains(candidate.getName())) {
+                continue;
+            }
+            String name = candidate.getName();
+            FilterConfig target = effective.get(name);
+            if (target == null) {
+                target = new FilterConfig();
+                target.setName(name);
+                target.setGroups(new ArrayList<FilterRule>());
+                effective.put(name, target);
+                seenRules.put(name, new LinkedHashSet<String>());
+            }
+            if (target.getFilterWindowLength() <= 0 && candidate.getFilterWindowLength() > 0) {
+                target.setFilterWindowLength(candidate.getFilterWindowLength());
+            }
+
+            Set<String> seen = seenRules.get(name);
+            if (isSensitiveFilter(name)) {
+                for (WordRule wordRule : toWordRuleList(candidate)) {
+                    if (wordRule == null || wordRule.getRule() == null || !seen.add(wordRule.getRule())) {
+                        continue;
+                    }
+                    FilterRule group = new FilterRule();
+                    group.setLevel(String.valueOf(wordRule.getLevel() == null ? 2 : wordRule.getLevel()));
+                    group.setMask(wordRule.getMask());
+                    group.setRules(wordRule.getRule());
+                    group.setLiteral(true);
+                    target.getGroups().add(group);
+                }
+            } else {
+                List<String> accepted = new ArrayList<>();
+                for (String rule : convert2List(candidate)) {
+                    if (seen.add(rule)) {
+                        accepted.add(rule);
+                    }
+                }
+                if (!accepted.isEmpty()) {
+                    target.setRules(joinRules(target.getRules(), joinRuleTokens(accepted)));
+                }
+            }
+        }
+        return new ArrayList<>(effective.values());
+    }
+
+    private static List<FilterConfig> configuredFilters() {
+        List<FilterConfig> result = new ArrayList<>();
+        result.addAll(copyWithSource(yamlFilterConfigs, SOURCE_YAML, true));
+        result.addAll(bundledJsonFilters());
+        return result;
+    }
+
+    private static List<FilterConfig> bundledJsonFilters() {
+        List<FilterConfig> result = new ArrayList<>();
+        addJsonWordRules(result, "sensitive", SOURCE_SENSITIVE_WORD,
+                JsonFileLoadUtil.readWordLRulesList("/sensitive_word.json", WordRules.class));
+        addJsonWordRules(result, "sensitive_input", SOURCE_SENSITIVE_INPUT,
+                JsonFileLoadUtil.readWordLRulesList("/sensitive_input.json", WordRules.class));
+
+        List<String> stoppingWords = JsonFileLoadUtil.readWordListJson("/stopping_word.json");
+        FilterConfig stopping = new FilterConfig();
+        stopping.setName("stopping");
+        stopping.setRules(joinRuleTokens(stoppingWords == null ? Collections.<String>emptyList() : stoppingWords));
+        stopping.setSource(SOURCE_STOPPING_WORD);
+        stopping.setReadOnly(true);
+        stopping.setRuleCount(stoppingWords == null ? 0 : stoppingWords.size());
+        result.add(stopping);
+        return result;
+    }
+
+    private static void addJsonWordRules(List<FilterConfig> target, String name, String source, WordRules wordRules) {
+        if (wordRules == null || wordRules.getRules() == null || wordRules.getRules().isEmpty()) {
+            return;
+        }
+        FilterConfig config = new FilterConfig();
+        config.setName(name);
+        config.setSource(source);
+        config.setReadOnly(true);
+        config.setGroups(new ArrayList<FilterRule>());
+        for (WordRule sourceRule : wordRules.getRules()) {
+            if (sourceRule == null || sourceRule.getRule() == null || sourceRule.getRule().trim().isEmpty()) {
+                continue;
+            }
+            FilterRule group = new FilterRule();
+            group.setLevel(String.valueOf(sourceRule.getLevel() == null ? wordRules.getLevel() : sourceRule.getLevel()));
+            group.setMask(sourceRule.getMask() == null ? wordRules.getMask() : sourceRule.getMask());
+            group.setRules(sourceRule.getRule());
+            group.setType(sourceRule.getType());
+            group.setLiteral(true);
+            config.getGroups().add(group);
+        }
+        config.setRuleCount(config.getGroups().size());
+        if (!config.getGroups().isEmpty()) {
+            target.add(config);
+        }
+    }
+
+    private static void markOverriddenDatabaseRules(List<FilterConfig> database, List<FilterConfig> configured) {
+        Map<String, Set<String>> configuredRules = new LinkedHashMap<>();
+        for (FilterConfig config : configured) {
+            if (config == null || config.getName() == null) {
+                continue;
+            }
+            Set<String> rules = configuredRules.get(config.getName());
+            if (rules == null) {
+                rules = new LinkedHashSet<>();
+                configuredRules.put(config.getName(), rules);
+            }
+            rules.addAll(ruleKeys(config));
+        }
+        for (FilterConfig config : database) {
+            List<String> rules = ruleKeys(config);
+            int overridden = 0;
+            Set<String> configuredForName = configuredRules.get(config.getName());
+            if (configuredForName != null) {
+                for (String rule : rules) {
+                    if (configuredForName.contains(rule)) {
+                        overridden++;
+                    }
+                }
+            }
+            config.setRuleCount(rules.size());
+            config.setOverriddenRuleCount(overridden);
+            config.setOverridden(!rules.isEmpty() && overridden == rules.size());
+        }
+    }
+
+    private static List<String> ruleKeys(FilterConfig config) {
+        List<String> rules = new ArrayList<>();
+        if (config == null) {
+            return rules;
+        }
+        if (isSensitiveFilter(config.getName())) {
+            for (WordRule rule : toWordRuleList(config)) {
+                if (rule != null && rule.getRule() != null) {
+                    rules.add(rule.getRule());
+                }
+            }
+            return rules;
+        }
+        return convert2List(config);
+    }
+
+    private static boolean isSensitiveFilter(String name) {
+        return "sensitive".equals(name) || "sensitive_input".equals(name);
     }
 
     public static FilterConfig add(FilterConfig config) {
@@ -231,7 +419,7 @@ public class FilterConfigService {
     public static void refreshRuntimeFilters() {
         ensureTableExists();
         loadCacheFromDatabase();
-        refreshRuntimeFilters(cachedList());
+        refreshRuntimeFilters(resolveEffectiveFilters());
     }
 
     public static void refreshRuntimeFilters(Collection<FilterConfig> filterEntries) {
@@ -390,36 +578,6 @@ public class FilterConfigService {
         }
     }
 
-    private static void seedFromYaml(List<FilterConfig> yamlFilters) {
-        if (yamlFilters == null || yamlFilters.isEmpty()) {
-            return;
-        }
-        String sql = "INSERT INTO lagi_filter_config (name, rules, groups, filter_window_length) VALUES (?, ?, ?, ?)";
-        try (Connection conn = getConnection();
-             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-            int seeded = 0;
-            for (FilterConfig filter : yamlFilters) {
-                normalizeFilterConfig(filter);
-                if (filter == null || filter.getName() == null || !VALID_FILTER_NAMES.contains(filter.getName())) {
-                    continue;
-                }
-                pstmt.setString(1, filter.getName());
-                pstmt.setString(2, filter.getRules());
-                pstmt.setString(3, groupsToJson(filter.getGroups()));
-                pstmt.setInt(4, filter.getFilterWindowLength());
-                pstmt.addBatch();
-                seeded++;
-            }
-            if (seeded > 0) {
-                pstmt.executeBatch();
-            }
-            log.info("seeded {} filter configs from YAML", seeded);
-        } catch (Exception e) {
-            log.error("seed filter config from YAML failed", e);
-            throw new RuntimeException("seed filter config from YAML failed: " + e.getMessage(), e);
-        }
-    }
-
     public static List<FilterConfig> loadFromYamlResource(String yamlName) {
         try (InputStream resourceStream = FilterConfigService.class.getResourceAsStream("/" + yamlName)) {
             if (resourceStream == null) {
@@ -486,6 +644,10 @@ public class FilterConfigService {
                 if (groupMap.get("mask") != null) {
                     rule.setMask(asString(groupMap.get("mask")));
                 }
+                rule.setType(asString(groupMap.get("type")));
+                if (groupMap.get("literal") != null) {
+                    rule.setLiteral(Boolean.valueOf(String.valueOf(groupMap.get("literal"))));
+                }
                 groups.add(rule);
             }
             config.setGroups(groups);
@@ -498,12 +660,14 @@ public class FilterConfigService {
         if (groups == null || groups.isEmpty()) {
             return null;
         }
-        List<Map<String, String>> groupsList = new ArrayList<>();
+        List<Map<String, Object>> groupsList = new ArrayList<>();
         for (FilterRule rule : groups) {
-            Map<String, String> groupMap = new LinkedHashMap<>();
+            Map<String, Object> groupMap = new LinkedHashMap<>();
             groupMap.put("level", rule.getLevel());
             groupMap.put("rules", rule.getRules());
             groupMap.put("mask", rule.getMask());
+            groupMap.put("type", rule.getType());
+            groupMap.put("literal", rule.getLiteral());
             groupsList.add(groupMap);
         }
         return GSON.toJson(groupsList);
@@ -515,17 +679,21 @@ public class FilterConfigService {
             return filterRules;
         }
         try {
-            List<Map<String, String>> groupsList = GSON.fromJson(groupsJson,
-                    new TypeToken<List<Map<String, String>>>() {
+            List<Map<String, Object>> groupsList = GSON.fromJson(groupsJson,
+                    new TypeToken<List<Map<String, Object>>>() {
                     }.getType());
             if (groupsList == null) {
                 return filterRules;
             }
-            for (Map<String, String> groupMap : groupsList) {
+            for (Map<String, Object> groupMap : groupsList) {
                 FilterRule rule = new FilterRule();
-                rule.setLevel(groupMap.get("level"));
-                rule.setRules(groupMap.get("rules"));
-                rule.setMask(groupMap.get("mask"));
+                rule.setLevel(asString(groupMap.get("level")));
+                rule.setRules(asString(groupMap.get("rules")));
+                rule.setMask(asString(groupMap.get("mask")));
+                rule.setType(asString(groupMap.get("type")));
+                if (groupMap.get("literal") != null) {
+                    rule.setLiteral(Boolean.valueOf(String.valueOf(groupMap.get("literal"))));
+                }
                 filterRules.add(rule);
             }
         } catch (Exception e) {
@@ -535,15 +703,26 @@ public class FilterConfigService {
     }
 
     public static WordRules convert2WordRules(FilterConfig filter) {
-        if (filter == null || filter.getGroups() == null || filter.getGroups().isEmpty()) {
+        List<WordRule> rules = toWordRuleList(filter);
+        if (rules.isEmpty()) {
             return null;
         }
+        return WordRules.builder().rules(rules).build();
+    }
+
+    private static List<WordRule> toWordRuleList(FilterConfig filter) {
         List<WordRule> rules = new ArrayList<>();
+        if (filter == null || filter.getGroups() == null) {
+            return rules;
+        }
         for (FilterRule group : filter.getGroups()) {
             if (group == null || group.getRules() == null || group.getRules().trim().isEmpty()) {
                 continue;
             }
-            for (String rule : convert2ListRules(group.getRules())) {
+            List<String> tokens = Boolean.TRUE.equals(group.getLiteral())
+                    ? Collections.singletonList(group.getRules().trim())
+                    : convert2ListRules(group.getRules());
+            for (String rule : tokens) {
                 if (rule.trim().isEmpty()) {
                     continue;
                 }
@@ -554,7 +733,7 @@ public class FilterConfigService {
                         .build());
             }
         }
-        return WordRules.builder().rules(rules).build();
+        return rules;
     }
 
     public static List<String> convert2List(FilterConfig filterItem) {
@@ -687,6 +866,25 @@ public class FilterConfigService {
         return current + "," + next;
     }
 
+    private static String joinRuleTokens(List<String> rules) {
+        List<String> escaped = new ArrayList<>();
+        for (String rule : rules) {
+            if (rule == null || rule.trim().isEmpty()) {
+                continue;
+            }
+            StringBuilder value = new StringBuilder();
+            for (int i = 0; i < rule.length(); i++) {
+                char ch = rule.charAt(i);
+                if (isRuleDelimiter(ch)) {
+                    value.append('\\');
+                }
+                value.append(ch);
+            }
+            escaped.add(value.toString());
+        }
+        return String.join(",", escaped);
+    }
+
     private static List<FilterRule> copyRules(List<FilterRule> sourceRules) {
         if (sourceRules == null) {
             return new ArrayList<>();
@@ -700,6 +898,8 @@ public class FilterConfigService {
             rule.setLevel(sourceRule.getLevel());
             rule.setMask(sourceRule.getMask());
             rule.setRules(sourceRule.getRules());
+            rule.setType(sourceRule.getType());
+            rule.setLiteral(sourceRule.getLiteral());
             copied.add(rule);
         }
         return copied;
@@ -715,7 +915,36 @@ public class FilterConfigService {
         copy.setRules(source.getRules());
         copy.setFilterWindowLength(source.getFilterWindowLength());
         copy.setGroups(copyRules(source.getGroups()));
+        copy.setSource(source.getSource());
+        copy.setReadOnly(source.getReadOnly());
+        copy.setOverridden(source.getOverridden());
+        copy.setOverriddenRuleCount(source.getOverriddenRuleCount());
+        copy.setRuleCount(source.getRuleCount());
         return copy;
+    }
+
+    private static List<FilterConfig> markSource(List<FilterConfig> filters, String source, boolean readOnly) {
+        return copyWithSource(filters, source, readOnly);
+    }
+
+    private static List<FilterConfig> copyWithSource(List<FilterConfig> filters, String source, boolean readOnly) {
+        List<FilterConfig> result = new ArrayList<>();
+        if (filters == null) {
+            return result;
+        }
+        for (FilterConfig filter : filters) {
+            FilterConfig copy = copyFilterConfig(filter);
+            if (copy == null) {
+                continue;
+            }
+            copy.setSource(source);
+            copy.setReadOnly(readOnly);
+            copy.setOverridden(false);
+            copy.setOverriddenRuleCount(0);
+            copy.setRuleCount(ruleKeys(copy).size());
+            result.add(copy);
+        }
+        return result;
     }
 
     private static String asString(Object value) {
@@ -746,5 +975,6 @@ public class FilterConfigService {
         connectionFactory = DEFAULT_CONNECTION_FACTORY;
         tableInitialized = false;
         filterConfigCache.clear();
+        yamlFilterConfigs = Collections.emptyList();
     }
 }

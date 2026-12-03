@@ -13,4 +13,14 @@ public class FilterConfig {
     private String rules;
     @JsonProperty("filter_window_length")
     private int filterWindowLength;
+
+    /**
+     * Origin shown by the security configuration page. It is runtime metadata
+     * only and is never persisted as part of a database rule.
+     */
+    private String source;
+    private Boolean readOnly;
+    private Boolean overridden;
+    private Integer overriddenRuleCount;
+    private Integer ruleCount;
 }

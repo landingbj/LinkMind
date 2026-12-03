@@ -15,4 +15,6 @@ public class WordRule {
      */
     private Integer level;
     private String mask;
+    /** Optional source-catalogue label; it does not participate in matching. */
+    private String type;
 }

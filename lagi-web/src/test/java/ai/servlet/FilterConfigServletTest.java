@@ -2,6 +2,7 @@ package ai.servlet;
 
 import ai.config.pojo.FilterConfig;
 import ai.config.pojo.FilterRule;
+import ai.config.pojo.FiltersConfig;
 import ai.starter.InstallerUtil;
 import ai.utils.SensitiveWordUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -72,7 +73,7 @@ class FilterConfigServletTest {
         assertEquals(Boolean.TRUE, servlet.add(first).get("success"));
         assertEquals(Boolean.TRUE, servlet.add(second).get("success"));
 
-        List<FilterConfig> afterAdd = FilterConfigService.list();
+        List<FilterConfig> afterAdd = databaseConfigs();
         assertEquals(2, afterAdd.size());
         assertTrue(afterAdd.stream().anyMatch(item -> "alpha".equals(item.getRules())));
         assertTrue(afterAdd.stream().anyMatch(item -> "beta".equals(item.getRules())));
@@ -81,7 +82,7 @@ class FilterConfigServletTest {
         toUpdate.setRules("gamma");
         assertEquals(Boolean.TRUE, servlet.update(toUpdate).get("success"));
 
-        List<FilterConfig> afterUpdate = FilterConfigService.list();
+        List<FilterConfig> afterUpdate = databaseConfigs();
         assertEquals(2, afterUpdate.size());
         assertTrue(afterUpdate.stream().anyMatch(item -> "gamma".equals(item.getRules())));
         assertTrue(afterUpdate.stream().anyMatch(item -> "beta".equals(item.getRules())));
@@ -90,7 +91,7 @@ class FilterConfigServletTest {
         Map<String, Object> deleteRequest = new HashMap<>();
         deleteRequest.put("id", toUpdate.getId());
         assertEquals(Boolean.TRUE, servlet.delete(deleteRequest).get("success"));
-        List<FilterConfig> afterDelete = FilterConfigService.list();
+        List<FilterConfig> afterDelete = databaseConfigs();
         assertEquals(1, afterDelete.size());
         assertEquals("beta", afterDelete.get(0).getRules());
 
@@ -120,9 +121,46 @@ class FilterConfigServletTest {
 
         assertThrows(Exception.class, () -> servlet.add(sensitiveConfig("[", "sensitive", "mask")));
 
-        List<FilterConfig> configs = FilterConfigService.list();
+        List<FilterConfig> configs = databaseConfigs();
         assertEquals(1, configs.size());
         assertEquals("*** text", SensitiveWordUtil.filter("safe text", SensitiveWordUtil.OUTPUT_RULE_TYPE));
+    }
+
+    @Test
+    void exposesReadOnlyConfigurationSourcesAndConfigRulesTakePrecedence() throws Exception {
+        useTempDb("source-priority-saas.db");
+
+        FilterConfig yamlRule = sensitiveConfig("source-priority", "sensitive", "block");
+        FiltersConfig yaml = new FiltersConfig();
+        yaml.setItems(Collections.singletonList(yamlRule));
+        ai.config.FilterConfigService.initialize(yaml);
+
+        FilterConfigServlet servlet = newServlet();
+        FilterConfig databaseRule = sensitiveConfig("source-priority", "sensitive", "mask");
+        servlet.add(databaseRule);
+
+        List<FilterConfig> visible = FilterConfigService.list();
+        assertTrue(visible.stream().anyMatch(item -> "lagi.yml".equals(item.getSource())
+                && Boolean.TRUE.equals(item.getReadOnly())));
+        assertTrue(visible.stream().anyMatch(item -> "sensitive_word.json".equals(item.getSource())
+                && Boolean.TRUE.equals(item.getReadOnly())));
+        assertTrue(visible.stream().anyMatch(item -> "sensitive_input.json".equals(item.getSource())
+                && Boolean.TRUE.equals(item.getReadOnly())));
+        assertTrue(visible.stream().anyMatch(item -> "stopping_word.json".equals(item.getSource())
+                && Boolean.TRUE.equals(item.getReadOnly())));
+        assertTrue(visible.stream().anyMatch(item -> "database".equals(item.getSource())
+                && Boolean.TRUE.equals(item.getOverridden())));
+        assertEquals("", SensitiveWordUtil.filter("source-priority", SensitiveWordUtil.OUTPUT_RULE_TYPE));
+    }
+
+    private List<FilterConfig> databaseConfigs() {
+        List<FilterConfig> result = new java.util.ArrayList<>();
+        for (FilterConfig config : FilterConfigService.list()) {
+            if ("database".equals(config.getSource())) {
+                result.add(config);
+            }
+        }
+        return result;
     }
 
     private FilterConfigServlet newServlet() throws Exception {

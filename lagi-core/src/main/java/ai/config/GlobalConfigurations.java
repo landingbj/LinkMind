@@ -315,7 +315,7 @@ public class GlobalConfigurations extends AbstractConfiguration {
                 filters = new FiltersConfig();
             }
             filters.setEnable(true);
-            filters.setItems(FilterConfigService.aggregateFilters(FilterConfigService.cachedList()));
+            filters.setItems(FilterConfigService.effectiveList());
         }
     }
 

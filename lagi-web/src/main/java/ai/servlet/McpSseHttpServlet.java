@@ -1,5 +1,7 @@
 package ai.servlet;
 
+import ai.common.exception.ClientRequestException;
+import ai.servlet.error.ApiErrorWriter;
 import ai.mcps.server.McpServer;
 import ai.mcps.server.McpServerFeatures;
 import ai.mcps.spec.*;
@@ -240,33 +242,29 @@ public class McpSseHttpServlet extends HttpServlet implements McpServerTransport
 
         String pathInfo = request.getPathInfo();
         if (!messageEndpoint.equals(pathInfo)) {
-            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            ApiErrorWriter.defaultInstance().write(
+                    request,response, ClientRequestException.notFound("MCP message endpoint not found.")
+            );
             return;
         }
 
         // Get the session ID from the request parameter
         String sessionId = request.getParameter("sessionId");
         if (sessionId == null) {
-            response.setContentType(APPLICATION_JSON);
-            response.setCharacterEncoding(UTF_8);
-            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            String jsonError = objectMapper.writeValueAsString(new McpError("Session ID missing in message endpoint"));
-            PrintWriter writer = response.getWriter();
-            writer.write(jsonError);
-            writer.flush();
+            ApiErrorWriter.defaultInstance().write(
+                    request,response,
+                    ClientRequestException.invalidParam("sessionId", "Session ID missing in message endpoint.")
+            );
             return;
         }
 
         // Get the session from the sessions map
         McpServerSession session = sessions.get(sessionId);
         if (session == null) {
-            response.setContentType(APPLICATION_JSON);
-            response.setCharacterEncoding(UTF_8);
-            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-            String jsonError = objectMapper.writeValueAsString(new McpError("Session not found: " + sessionId));
-            PrintWriter writer = response.getWriter();
-            writer.write(jsonError);
-            writer.flush();
+            ApiErrorWriter.defaultInstance().write(
+                    request, response,
+                    ClientRequestException.notFound("MCP session not found.")
+            );
             return;
         }
 
@@ -286,21 +284,7 @@ public class McpSseHttpServlet extends HttpServlet implements McpServerTransport
             response.setStatus(HttpServletResponse.SC_OK);
         }
         catch (Exception e) {
-            logger.error("Error processing message: {}", e.getMessage());
-            try {
-                McpError mcpError = new McpError(e.getMessage());
-                response.setContentType(APPLICATION_JSON);
-                response.setCharacterEncoding(UTF_8);
-                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-                String jsonError = objectMapper.writeValueAsString(mcpError);
-                PrintWriter writer = response.getWriter();
-                writer.write(jsonError);
-                writer.flush();
-            }
-            catch (IOException ex) {
-                logger.error(FAILED_TO_SEND_ERROR_RESPONSE, ex.getMessage());
-                response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error processing message");
-            }
+            ApiErrorWriter.defaultInstance().write(request,response,e);
         }
     }
 

@@ -4,7 +4,7 @@ import ai.config.pojo.FilterConfig;
 import ai.servlet.annotation.Body;
 import ai.servlet.annotation.Get;
 import ai.servlet.annotation.Post;
-import ai.servlet.exceptions.RRException;
+import ai.common.exception.RRException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;

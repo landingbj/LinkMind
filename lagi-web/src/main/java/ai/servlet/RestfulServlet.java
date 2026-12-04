@@ -13,12 +13,12 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
-
+import ai.common.exception.ClientRequestException;
 import ai.servlet.annotation.Body;
 import ai.servlet.annotation.Get;
 import ai.servlet.annotation.Param;
 import ai.servlet.annotation.Post;
-import ai.servlet.exceptions.RRException;
+import ai.servlet.error.ApiErrorWriter;
 import ai.response.RestfulResponse;
 import ai.utils.StringUtils;
 import cn.hutool.core.convert.Convert;
@@ -68,7 +68,9 @@ public class RestfulServlet extends BaseServlet {
         try {
             Method mth = map.get(method);
             if (mth == null) {
-                resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+                ApiErrorWriter.defaultInstance().write(
+                        req, resp, ClientRequestException.notFound("Endpoint method not found.")
+                );
                 return;
             }
             // 动态入参数
@@ -80,27 +82,12 @@ public class RestfulServlet extends BaseServlet {
                 responsePrint(resp, toJson(RestfulResponse.sucecced(o)));
             }
 
-        } catch (IllegalAccessException e) {
-            e.printStackTrace();
-            responsePrint(resp, toJson(RestfulResponse.error("服务器内部错误请联系管理员-001")));
-        } catch (IllegalArgumentException e) {
-            e.printStackTrace();
-            responsePrint(resp, toJson(RestfulResponse.error("服务器内部错误请联系管理员-002")));
         } catch (InvocationTargetException e) {
 
-            // do not care ServletException and IOException
-            if (e.getCause() instanceof ServletException) {
-                throw (ServletException) e.getCause();
-            } else if (e.getCause() instanceof IOException) {
-                throw (IOException) e.getCause();
-            } else if (e.getCause() instanceof RRException) {
-                RRException re = (RRException) e.getCause();
-                responsePrint(resp, toJson(RestfulResponse.error(re.getMsg())));
-                re.printStackTrace();
-                return;
-            }
-            e.printStackTrace();
-            responsePrint(resp, toJson(RestfulResponse.error("服务器内部错误请联系管理员-003")));
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            ApiErrorWriter.defaultInstance().write(req, resp, cause);
+        } catch (IllegalAccessException | IllegalArgumentException e) {
+            ApiErrorWriter.defaultInstance().write(req, resp, e);
         }
     }
 

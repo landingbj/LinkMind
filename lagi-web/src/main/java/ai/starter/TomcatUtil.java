@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.Context;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ErrorReportValve;
 import org.apache.tomcat.util.scan.StandardJarScanner;
 
 import java.io.File;
@@ -66,6 +67,11 @@ public final class TomcatUtil {
         jarScanner.setScanBootstrapClassPath(false);
         jarScanner.setScanAllDirectories(false);
         jarScanner.setScanAllFiles(false);
+
+        ErrorReportValve errorReportValve = new ErrorReportValve();
+        errorReportValve.setShowReport(false);
+        errorReportValve.setShowServerInfo(false);
+        tomcat.getHost().getPipeline().addValve(errorReportValve);
 
         tomcat.start();
         String logHost = (host == null || host.isEmpty()) ? "0.0.0.0" : host;

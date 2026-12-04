@@ -127,6 +127,15 @@ class FilterConfigServletTest {
     }
 
     @Test
+    void invalidSensitiveRuleLevelIsRejectedBeforeSaving() throws Exception {
+        useTempDb("invalid-level-saas.db");
+        FilterConfigServlet servlet = newServlet();
+
+        assertThrows(Exception.class, () -> servlet.add(sensitiveConfig("bad-level", "sensitive", "4")));
+        assertTrue(databaseConfigs().isEmpty());
+    }
+
+    @Test
     void exposesReadOnlyConfigurationSourcesAndConfigRulesTakePrecedence() throws Exception {
         useTempDb("source-priority-saas.db");
 

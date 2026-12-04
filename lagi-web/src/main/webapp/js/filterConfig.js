@@ -68,12 +68,12 @@ function getFilterConfigErrorMessage(response, fallback) {
 function getFilterSourceMeta(filter) {
     const source = filter && filter.source ? filter.source : 'database';
     if (source === 'database') {
-        return {label: '数据库', color: '#0f766e', background: '#ccfbf1', readOnly: false};
+        return {label: '数据库', listLabel: '数据库', color: '#0f766e', background: '#ccfbf1', readOnly: false};
     }
     if (source === 'lagi.yml') {
-        return {label: 'lagi.yml 配置', color: '#1d4ed8', background: '#dbeafe', readOnly: true};
+        return {label: 'lagi.yml 配置', listLabel: '配置', color: '#1d4ed8', background: '#dbeafe', readOnly: true};
     }
-    return {label: source + ' 内置配置', color: '#7c3aed', background: '#ede9fe', readOnly: true};
+    return {label: source + ' 内置配置', listLabel: '配置', color: '#7c3aed', background: '#ede9fe', readOnly: true};
 }
 
 function loadFilterConfigPage() {
@@ -87,7 +87,7 @@ function loadFilterConfigPage() {
     const html = `
         <style>
             #filter-config-container { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; padding: 24px; overflow: hidden; background: #f7f8fb; color: #182230; }
-            .filter-config-header, .filter-config-toolbar, .filter-config-table-card { width: 100%; max-width: 1680px; margin-left: auto; margin-right: auto; }
+            .filter-config-header, .filter-config-toolbar, .filter-config-table-card { width: 100%; max-width: none; margin: 0; }
             .filter-config-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
             .filter-config-title { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.3; }
             .filter-config-description { margin: 7px 0 0; color: #667085; font-size: 13px; line-height: 1.6; }
@@ -109,14 +109,14 @@ function loadFilterConfigPage() {
             .filter-config-table td { padding: 10px; border-bottom: 1px solid #eaecf0; color: #344054; vertical-align: middle; }
             .filter-config-table tbody tr:hover { background: #fcfcfd; }
             .filter-config-table tbody tr:last-child td { border-bottom: 0; }
-            .filter-config-table th:nth-child(1) { width: 16%; } .filter-config-table th:nth-child(2) { width: 18%; } .filter-config-table th:nth-child(3) { width: 8%; } .filter-config-table th:nth-child(4) { width: 32%; } .filter-config-table th:nth-child(5) { width: 13%; } .filter-config-table th:nth-child(6) { width: 13%; }
+            .filter-config-table th:nth-child(1) { width: 20%; } .filter-config-table th:nth-child(2) { width: 18%; } .filter-config-table th:nth-child(3) { width: 15%; } .filter-config-table th:nth-child(4) { width: 32%; } .filter-config-table th:nth-child(5) { width: 15%; text-align: right; white-space: nowrap; }
             .filter-config-type { display: block; color: #101828; font-weight: 600; } .filter-config-code { display: block; margin-top: 3px; color: #667085; font-family: Consolas, monospace; font-size: 11px; }
             .filter-config-badge { display: inline-flex; align-items: center; min-height: 23px; padding: 0 7px; border-radius: 4px; background: #eff8ff; color: #175cd3; font-size: 12px; font-weight: 600; white-space: nowrap; }
             .filter-config-badge.readonly { background: #f4f3ff; color: #5925dc; } .filter-config-badge.database { background: #ecfdf3; color: #027a48; }
-            .filter-config-preview { overflow: hidden; color: #475467; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+            .filter-config-preview { max-width: 72ch; overflow: hidden; color: #475467; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
             .filter-config-count { color: #475467; font-variant-numeric: tabular-nums; white-space: nowrap; }
             .filter-config-status { color: #667085; font-size: 12px; line-height: 1.45; } .filter-config-status.warning { color: #b54708; }
-            .filter-config-actions { display: flex; justify-content: flex-end; gap: 7px; white-space: nowrap; }
+            .filter-config-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; white-space: nowrap; }
             .filter-config-action { padding: 0 10px; border: 1px solid #d0d5dd; background: #fff; color: #344054; } .filter-config-action:hover { background: #f9fafb; }
             .filter-config-action.edit { border-color: #b2ddff; background: #eff8ff; color: #175cd3; } .filter-config-action.edit:hover { background: #d1e9ff; }
             .filter-config-action.delete { border-color: #fecdca; background: #fef3f2; color: #b42318; } .filter-config-action.delete:hover { background: #fee4e2; }
@@ -129,7 +129,7 @@ function loadFilterConfigPage() {
             .filter-config-dialog-title { margin: 0; color: #101828; font-size: 18px; } .filter-config-close { padding: 0; border: 0; background: transparent; color: #667085; font-size: 22px; line-height: 1; cursor: pointer; }
             .filter-config-detail-meta { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 16px 0; } .filter-config-detail-item { color: #667085; font-size: 12px; } .filter-config-detail-item strong { display: block; margin-bottom: 4px; color: #344054; font-size: 13px; }
             .filter-config-detail-rules { margin-top: 12px; padding: 12px; overflow-wrap: anywhere; border: 1px solid #e4e7ec; border-radius: 5px; background: #f9fafb; color: #344054; font-family: Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
-            @media (max-width: 920px) { #filter-config-container { padding: 16px; overflow: auto; } .filter-config-header { flex-direction: column; } .filter-config-primary { width: 100%; } .filter-config-toolbar { align-items: stretch; flex-wrap: wrap; } .filter-config-field, .filter-config-field-search { min-width: 0; width: 100%; } .filter-config-table th:nth-child(5), .filter-config-table td:nth-child(5) { display: none; } }
+            @media (max-width: 920px) { #filter-config-container { padding: 16px; overflow: auto; } .filter-config-header { flex-direction: column; } .filter-config-primary { width: 100%; } .filter-config-toolbar { align-items: stretch; flex-wrap: wrap; } .filter-config-field, .filter-config-field-search { min-width: 0; width: 100%; } }
         </style>
         <div id="filter-config-container">
             <div class="filter-config-header">
@@ -148,7 +148,7 @@ function loadFilterConfigPage() {
                     </select></label>
                 <button class="filter-config-clear" onclick="clearFilterConfigFilters()">清除筛选</button>
             </div>
-            <div class="filter-config-table-card"><table class="filter-config-table"><thead><tr><th>规则类型</th><th>来源</th><th>规则数</th><th>规则摘要</th><th>状态</th><th>操作</th></tr></thead><tbody id="filterConfigList"></tbody></table><div id="filterConfigPagination"></div></div>
+            <div class="filter-config-table-card"><table class="filter-config-table"><thead><tr><th>规则类型</th><th>来源</th><th>规则数</th><th>规则摘要</th><th>操作</th></tr></thead><tbody id="filterConfigList"></tbody></table><div id="filterConfigPagination"></div></div>
         </div>
         <div id="filterViewModal" class="filter-config-modal" onclick="if(event.target === this) { hideFilterDetails(); }"><div class="filter-config-dialog" onclick="event.stopPropagation();"><div class="filter-config-dialog-header"><h3 id="filterViewTitle" class="filter-config-dialog-title">规则详情</h3><button class="filter-config-close" title="关闭" onclick="hideFilterDetails()">x</button></div><div id="filterViewBody"></div></div></div>
         <div id="filterModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center;">
@@ -241,7 +241,7 @@ function renderFilterConfigList() {
 
     if (!totalRows) {
         const emptyText = filterConfigData.length ? '未找到匹配的规则' : '暂无规则配置';
-        container.html(`<tr><td colspan="6" class="filter-config-empty">${escapeHtmlFilter(tTextFilter(emptyText))}</td></tr>`);
+        container.html(`<tr><td colspan="5" class="filter-config-empty">${escapeHtmlFilter(tTextFilter(emptyText))}</td></tr>`);
     }
 
     dataToRender.forEach((filter) => {
@@ -251,17 +251,19 @@ function renderFilterConfigList() {
         const typeLabel = typeMeta.label || filterName;
         const sourceMeta = getFilterSourceMeta(filter);
         const readOnly = filter.readOnly === true || sourceMeta.readOnly;
-        const sourceBadge = `<span class="filter-config-badge ${readOnly ? 'readonly' : 'database'}">${escapeHtmlFilter(tTextFilter(sourceMeta.label))}${readOnly ? ` · ${escapeHtmlFilter(tTextFilter('只读'))}` : ''}</span>`;
+        const sourceBadge = `<span class="filter-config-badge ${readOnly ? 'readonly' : 'database'}">${escapeHtmlFilter(tTextFilter(sourceMeta.listLabel))}</span>`;
         const overriddenCount = Number(filter.overriddenRuleCount || 0);
         const ruleCount = Number(filter.ruleCount || 0);
-        const status = overriddenCount > 0 ? (overriddenCount === ruleCount ? '已被配置文件覆盖' : `部分覆盖（${overriddenCount} 条）`) : (readOnly ? '配置文件只读' : '可编辑');
+        const actionHint = overriddenCount > 0
+            ? `（${escapeHtmlFilter(tTextFilter(overriddenCount === ruleCount ? '已覆盖' : `覆盖 ${overriddenCount} 条`))}）`
+            : '';
         const preview = getFilterRulePreview(filter);
         const safeFilterId = escapeJsStringFilter(filter.id || '');
         const safeDeleteName = escapeJsStringFilter(filterName);
         const actions = readOnly
-            ? `<button class="filter-config-action" onclick="showFilterDetails(${actualIndex})">查看</button>`
-            : `<button class="filter-config-action" onclick="showFilterDetails(${actualIndex})">查看</button><button class="filter-config-action edit" onclick="editFilterConfig(${actualIndex})">编辑</button><button class="filter-config-action delete" onclick="deleteFilterConfig('${safeFilterId}', '${safeDeleteName}')">删除</button>`;
-        container.append(tHtmlFilter(`<tr><td><span class="filter-config-type">${escapeHtmlFilter(tTextFilter(typeLabel))}</span><span class="filter-config-code">${escapeHtmlFilter(filterName)}${filter.id ? ` #${escapeHtmlFilter(filter.id)}` : ''}</span></td><td>${sourceBadge}</td><td class="filter-config-count">${ruleCount} 条</td><td><div class="filter-config-preview" title="${escapeHtmlFilter(preview)}">${escapeHtmlFilter(preview || '-')}</div></td><td><span class="filter-config-status ${overriddenCount > 0 ? 'warning' : ''}">${escapeHtmlFilter(tTextFilter(status))}</span></td><td><div class="filter-config-actions">${actions}</div></td></tr>`));
+            ? `<button class="filter-config-action" onclick="showFilterDetails(${actualIndex})">查看${actionHint}</button>`
+            : `<button class="filter-config-action" onclick="showFilterDetails(${actualIndex})">查看${actionHint}</button><button class="filter-config-action edit" onclick="editFilterConfig(${actualIndex})">编辑</button><button class="filter-config-action delete" onclick="deleteFilterConfig('${safeFilterId}', '${safeDeleteName}')">删除</button>`;
+        container.append(tHtmlFilter(`<tr><td><span class="filter-config-type">${escapeHtmlFilter(tTextFilter(typeLabel))}</span><span class="filter-config-code">${escapeHtmlFilter(filterName)}${filter.id ? ` #${escapeHtmlFilter(filter.id)}` : ''}</span></td><td>${sourceBadge}</td><td class="filter-config-count">${ruleCount} 条</td><td><div class="filter-config-preview" title="${escapeHtmlFilter(preview)}">${escapeHtmlFilter(preview || '-')}</div></td><td><div class="filter-config-actions">${actions}</div></td></tr>`));
     });
 
     $('#filterConfigPagination').html(renderFilterConfigPagination(totalRows, pageCount, begin, end));
@@ -271,7 +273,8 @@ function getFilterRulePreview(filter) {
     const entries = [];
     if (filter.rules) entries.push(filter.rules);
     (filter.groups || []).forEach(group => entries.push(group.rules || ''));
-    return entries.join('；').replace(/\s+/g, ' ').trim().slice(0, 180);
+    const rules = entries.join('；').replace(/\s+/g, ' ').trim();
+    return rules.length > 72 ? rules.slice(0, 72) + '...' : rules;
 }
 
 function renderFilterConfigPagination(totalRows, pageCount, begin, end) {
@@ -489,16 +492,26 @@ function saveFilterConfig() {
     }
 
     const groups = [];
+    let invalidGroupLevel = false;
     $('.group-level').each(function() {
         const level = $(this).val().trim();
         const rulesText = $(this).closest('.group-container').find('.group-rules').val().trim();
         if (level && rulesText) {
+            if (!['1', '2', '3'].includes(level)) {
+                invalidGroupLevel = true;
+                return false;
+            }
             groups.push({
                 level: level,
                 rules: rulesText
             });
         }
     });
+
+    if (invalidGroupLevel) {
+        alert(tTextFilter('敏感词分组级别只能是 1、2 或 3'));
+        return;
+    }
 
     if (groups.length > 0) {
         filter.groups = groups;

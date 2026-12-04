@@ -378,10 +378,28 @@ public class FilterConfigService {
             throw new RuntimeException("unsupported filter config name: " + name);
         }
         if ("sensitive".equals(name) || "sensitive_input".equals(name)) {
+            validateSensitiveRuleLevels(filterConfig);
             SensitiveWordUtil.validateRules(convert2WordRules(filterConfig));
         } else {
             for (String rule : convert2List(filterConfig)) {
                 Pattern.compile(rule);
+            }
+        }
+    }
+
+    private static void validateSensitiveRuleLevels(FilterConfig filterConfig) {
+        if (filterConfig.getGroups() == null) {
+            return;
+        }
+        for (FilterRule group : filterConfig.getGroups()) {
+            if (group == null || group.getRules() == null || group.getRules().trim().isEmpty()) {
+                continue;
+            }
+            String level = group.getLevel();
+            if (!"1".equals(level) && !"2".equals(level) && !"3".equals(level)
+                    && !"block".equalsIgnoreCase(level) && !"mask".equalsIgnoreCase(level)
+                    && !"erase".equalsIgnoreCase(level)) {
+                throw new RuntimeException("sensitive rule level must be 1, 2, or 3");
             }
         }
     }

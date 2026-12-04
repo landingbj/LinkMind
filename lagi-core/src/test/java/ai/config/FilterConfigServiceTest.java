@@ -56,17 +56,17 @@ class FilterConfigServiceTest {
         assertNotNull(first.getId());
         assertNotNull(second.getId());
         assertFalse(first.getId().equals(second.getId()));
-        assertEquals(2, FilterConfigService.list().size());
+        assertEquals(2, FilterConfigService.cachedList().size());
 
         first.setRules("gamma");
         FilterConfigService.update(first);
-        List<FilterConfig> updated = FilterConfigService.list();
+        List<FilterConfig> updated = FilterConfigService.cachedList();
         assertEquals(2, updated.size());
         assertTrue(updated.stream().anyMatch(item -> first.getId().equals(item.getId()) && "gamma".equals(item.getRules())));
         assertTrue(updated.stream().anyMatch(item -> second.getId().equals(item.getId()) && "beta".equals(item.getRules())));
 
         FilterConfigService.delete(first.getId());
-        List<FilterConfig> remaining = FilterConfigService.list();
+        List<FilterConfig> remaining = FilterConfigService.cachedList();
         assertEquals(1, remaining.size());
         assertEquals(second.getId(), remaining.get(0).getId());
         assertEquals("beta", remaining.get(0).getRules());
@@ -91,10 +91,11 @@ class FilterConfigServiceTest {
         }
         FilterConfigService.setConnectionFactoryForTests(() -> DriverManager.getConnection(jdbcUrl));
 
-        assertEquals(1, FilterConfigService.list().size());
+        assertTrue(FilterConfigService.list().stream()
+                .anyMatch(item -> "alpha".equals(item.getRules())));
         FilterConfigService.add(simpleConfig("priority", "beta"));
 
-        List<FilterConfig> list = FilterConfigService.list();
+        List<FilterConfig> list = FilterConfigService.cachedList();
         assertEquals(2, list.size());
         assertTrue(list.stream().anyMatch(item -> "alpha".equals(item.getRules())));
         assertTrue(list.stream().anyMatch(item -> "beta".equals(item.getRules())));
@@ -108,23 +109,26 @@ class FilterConfigServiceTest {
     }
 
     @Test
-    void initializeSeedsYamlOnlyWhenDatabaseIsEmpty() throws Exception {
+    void initializeKeepsYamlRulesOutsideDatabase() throws Exception {
         useTempDb("seed-saas.db");
         FiltersConfig yaml = new FiltersConfig();
         yaml.setItems(Collections.singletonList(simpleConfig("priority", "yaml")));
 
         FilterConfigService.initialize(yaml);
-        assertEquals(1, FilterConfigService.list().size());
-        assertEquals("yaml", FilterConfigService.list().get(0).getRules());
+        assertTrue(FilterConfigService.cachedList().isEmpty());
+        assertTrue(FilterConfigService.effectiveList().stream()
+                .anyMatch(item -> "priority".equals(item.getName()) && "yaml".equals(item.getRules())));
 
         FilterConfigService.add(simpleConfig("priority", "db"));
         FiltersConfig newYaml = new FiltersConfig();
         newYaml.setItems(Collections.singletonList(simpleConfig("priority", "new-yaml")));
         FilterConfigService.initialize(newYaml);
 
-        List<FilterConfig> list = FilterConfigService.list();
-        assertEquals(2, list.size());
-        assertFalse(list.stream().anyMatch(item -> "new-yaml".equals(item.getRules())));
+        List<FilterConfig> list = FilterConfigService.cachedList();
+        assertEquals(1, list.size());
+        assertEquals("db", list.get(0).getRules());
+        assertTrue(FilterConfigService.effectiveList().stream()
+                .anyMatch(item -> "priority".equals(item.getName()) && "new-yaml,db".equals(item.getRules())));
     }
 
     @Test

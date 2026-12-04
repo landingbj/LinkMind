@@ -9,12 +9,12 @@ const FILTER_TYPE_META = {
     sensitive_input: {
         label: '输入敏感词',
         summary: '拦截或处理用户问题，命中 block 时会直接阻止请求。',
-        ruleHint: '在分组里配置规则和级别：1=block，2=mask，3=erase。多条规则支持英文逗号、中文逗号、顿号、分号或换行分隔。'
+        ruleHint: '在分组里配置规则和级别：1=拦截请求，2=掩码后继续调用模型，3=删除后继续调用模型。多条规则支持英文逗号、中文逗号、顿号、分号或换行分隔。'
     },
     sensitive: {
         label: '输出敏感词',
         summary: '过滤模型回复内容，支持 block、mask、erase。',
-        ruleHint: '在分组里配置规则和级别：1=block，2=mask，3=erase。多条规则支持英文逗号、中文逗号、顿号、分号或换行分隔。'
+        ruleHint: '在分组里配置规则和级别：1=隐藏命中后的输出内容，2=掩码，3=删除。多条规则支持英文逗号、中文逗号、顿号、分号或换行分隔。'
     },
     priority: {
         label: '优先词',
@@ -82,11 +82,11 @@ function loadFilterConfigPage() {
     $('#introduces').hide();
     $('#topTitle').hide();
     $('#item-content').show();
-    $('#item-content').css({height: 'calc(100vh - 60px)', overflow: 'hidden'});
+    $('#item-content').css({height: 'calc(100vh - 60px)', overflowX: 'hidden', overflowY: 'auto'});
     hideBallDiv();
     const html = `
         <style>
-            #filter-config-container { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; padding: 24px; overflow: hidden; background: #f7f8fb; color: #182230; }
+            #filter-config-container { box-sizing: border-box; min-height: 100%; padding: 24px; background: #f7f8fb; color: #182230; }
             .filter-config-header, .filter-config-toolbar, .filter-config-table-card { width: 100%; max-width: none; margin: 0; }
             .filter-config-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
             .filter-config-title { margin: 0; font-size: 24px; font-weight: 650; line-height: 1.3; }
@@ -129,7 +129,7 @@ function loadFilterConfigPage() {
             .filter-config-dialog-title { margin: 0; color: #101828; font-size: 18px; } .filter-config-close { padding: 0; border: 0; background: transparent; color: #667085; font-size: 22px; line-height: 1; cursor: pointer; }
             .filter-config-detail-meta { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 16px 0; } .filter-config-detail-item { color: #667085; font-size: 12px; } .filter-config-detail-item strong { display: block; margin-bottom: 4px; color: #344054; font-size: 13px; }
             .filter-config-detail-rules { margin-top: 12px; padding: 12px; overflow-wrap: anywhere; border: 1px solid #e4e7ec; border-radius: 5px; background: #f9fafb; color: #344054; font-family: Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
-            @media (max-width: 920px) { #filter-config-container { padding: 16px; overflow: auto; } .filter-config-header { flex-direction: column; } .filter-config-primary { width: 100%; } .filter-config-toolbar { align-items: stretch; flex-wrap: wrap; } .filter-config-field, .filter-config-field-search { min-width: 0; width: 100%; } }
+            @media (max-width: 920px) { #filter-config-container { padding: 16px; } .filter-config-header { flex-direction: column; } .filter-config-primary { width: 100%; } .filter-config-toolbar { align-items: stretch; flex-wrap: wrap; } .filter-config-field, .filter-config-field-search { min-width: 0; width: 100%; } }
         </style>
         <div id="filter-config-container">
             <div class="filter-config-header">
@@ -347,7 +347,7 @@ function onFilterTypeChange() {
                 <label style="display: block; margin-bottom: 8px;">分组配置 (敏感词需要配置级别和规则):</label>
                 <div class="group-container" style="border: 1px solid #ddd; border-radius: 4px; padding: 12px; margin-bottom: 12px;">
                     <div style="margin-bottom: 8px;">
-                        <label style="display: block; margin-bottom: 4px;">级别 (1=删除, 2=掩码, 3=擦除):</label>
+                        <label style="display: block; margin-bottom: 4px;">处理级别 (1=block, 2=mask, 3=erase):</label>
                         <input type="number" class="group-level" min="1" max="3" value="2" style="width: 100%; padding: 6px; border: 1px solid #ddd; border-radius: 4px;" placeholder="1, 2, 或 3" />
                     </div>
                     <div>
@@ -372,7 +372,7 @@ function addGroup() {
     const newGroup = $(tHtmlFilter(`
         <div class="group-container" style="border: 1px solid #ddd; border-radius: 4px; padding: 12px; margin-bottom: 12px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="display: block; margin-bottom: 4px;">级别 (1=删除, 2=掩码, 3=擦除):</label>
+                <label style="display: block; margin-bottom: 4px;">处理级别 (1=block, 2=mask, 3=erase):</label>
                 <button type="button" onclick="$(this).closest('.group-container').remove()" style="padding: 4px 8px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">删除</button>
             </div>
             <div style="margin-bottom: 8px;">
@@ -412,7 +412,7 @@ function editFilterConfig(index) {
             const groupDiv = `
                 <div class="group-container" style="border: 1px solid #ddd; border-radius: 4px; padding: 12px; margin-bottom: 12px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <label style="display: block; margin-bottom: 4px;">级别 (1=删除, 2=掩码, 3=擦除):</label>
+                        <label style="display: block; margin-bottom: 4px;">处理级别 (1=block, 2=mask, 3=erase):</label>
                         <button type="button" onclick="$(this).closest('.group-container').remove()" style="padding: 4px 8px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">删除</button>
                     </div>
                     <div style="margin-bottom: 8px;">
@@ -434,7 +434,7 @@ function editFilterConfig(index) {
         const groupDiv = `
             <div class="group-container" style="border: 1px solid #ddd; border-radius: 4px; padding: 12px; margin-bottom: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                    <label style="display: block; margin-bottom: 4px;">级别 (1=删除, 2=掩码, 3=擦除):</label>
+                    <label style="display: block; margin-bottom: 4px;">处理级别 (1=block, 2=mask, 3=erase):</label>
                     <button type="button" onclick="$(this).closest('.group-container').remove()" style="padding: 4px 8px; background: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">删除</button>
                 </div>
                 <div style="margin-bottom: 8px;">
@@ -520,6 +520,7 @@ function saveFilterConfig() {
     const url = currentEditIndex >= 0 ? 'filterConfig/update' : 'filterConfig/add';
     const method = 'POST';
     const isEdit = currentEditIndex >= 0;
+    const effectSummary = getFilterEffectSummary(name, groups);
 
     $.ajax({
         type: method,
@@ -530,7 +531,8 @@ function saveFilterConfig() {
             if (response && response.code === 0) {
                 hideFilterModal();
                 loadFilterConfigs();
-                alert(isEdit ? tTextFilter('编辑成功') : tTextFilter('保存成功'));
+                const prefix = isEdit ? tTextFilter('编辑成功') : tTextFilter('保存成功');
+                alert(effectSummary ? `${prefix}。${effectSummary}` : prefix);
             } else {
                 alert(tTextFilter('保存失败') + ': ' + getFilterConfigErrorMessage(response));
             }
@@ -551,6 +553,25 @@ function saveFilterConfig() {
             console.error('保存过滤器配置失败:', xhr, status, error);
         }
     });
+}
+
+function getFilterEffectSummary(name, groups) {
+    if (name !== 'sensitive_input' && name !== 'sensitive') {
+        return '';
+    }
+    const counts = {block: 0, mask: 0, erase: 0};
+    groups.forEach(group => {
+        const ruleCount = (group.rules || '').split(/[，,、;；\n]+/).filter(Boolean).length;
+        if (group.level === '1') counts.block += ruleCount;
+        if (group.level === '2') counts.mask += ruleCount;
+        if (group.level === '3') counts.erase += ruleCount;
+    });
+    const target = name === 'sensitive_input' ? '用户提问' : '模型回复';
+    const parts = [];
+    if (counts.block) parts.push(name === 'sensitive_input' ? `拦截 ${counts.block} 条` : `隐藏 ${counts.block} 条`);
+    if (counts.mask) parts.push(`掩码 ${counts.mask} 条`);
+    if (counts.erase) parts.push(`删除 ${counts.erase} 条`);
+    return parts.length ? `${target}将即时生效：${parts.join('、')}。` : '';
 }
 
 let deleteConfirmId = null;

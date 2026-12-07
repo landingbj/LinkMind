@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 @Slf4j
 public class SensitiveWordUtil {
@@ -70,7 +71,7 @@ public class SensitiveWordUtil {
     }
 
     public static void validateRules(WordRules wordRules) {
-        buildRuleState(wordRules);
+        buildRuleState(wordRules, true);
     }
 
     public static boolean isInputBlocked(String message) {
@@ -95,6 +96,14 @@ public class SensitiveWordUtil {
     }
 
     private static RuleState buildRuleState(WordRules wordRules) {
+        return buildRuleState(wordRules, false);
+    }
+
+    /**
+     * Startup must remain available when a legacy configuration contains a malformed regex.
+     * Interactive/API updates use {@link #validateRules(WordRules)} and remain strict.
+     */
+    private static RuleState buildRuleState(WordRules wordRules, boolean failOnInvalidRule) {
         if (wordRules == null || wordRules.getRules() == null) {
             return RuleState.empty();
         }
@@ -105,7 +114,17 @@ public class SensitiveWordUtil {
                 continue;
             }
             WordRule rule = copyRuleWithDefaults(originalRule, wordRules);
-            Pattern pattern = Pattern.compile(rule.getRule());
+            Pattern pattern;
+            try {
+                pattern = Pattern.compile(rule.getRule());
+            } catch (PatternSyntaxException e) {
+                if (failOnInvalidRule) {
+                    throw e;
+                }
+                log.error("Ignore invalid sensitive regex rule during runtime load: {} ({})",
+                        rule.getRule(), e.getDescription());
+                continue;
+            }
             rules.put(rule.getRule(), rule);
             patterns.put(rule.getRule(), pattern);
         }

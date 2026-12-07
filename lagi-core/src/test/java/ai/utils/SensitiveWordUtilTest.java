@@ -52,13 +52,14 @@ class SensitiveWordUtilTest {
     }
 
     @Test
-    void invalidRegexIsRejectedWithoutReplacingExistingRules() {
+    void invalidRegexIsSkippedDuringRuntimeReloadButRejectedDuringValidation() {
         SensitiveWordUtil.reloadOutputRules(rules(rule("safe", 2, "***")));
 
-        assertThrows(PatternSyntaxException.class,
-                () -> SensitiveWordUtil.reloadOutputRules(rules(rule("[", 2, "***"))));
+        SensitiveWordUtil.reloadOutputRules(rules(rule("[", 2, "***"), rule("safe", 2, "***")));
 
         assertEquals("*** text", SensitiveWordUtil.filter("safe text", SensitiveWordUtil.OUTPUT_RULE_TYPE));
+        assertThrows(PatternSyntaxException.class,
+                () -> SensitiveWordUtil.validateRules(rules(rule("[", 2, "***"))));
     }
 
     @Test

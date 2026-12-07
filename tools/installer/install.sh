@@ -89,6 +89,58 @@ read_yes_no() {
     fi
 }
 
+start_linkmind_and_wait() {
+    logs_dir="$LINKMIND_DIR/logs"
+    timestamp=$(date +%Y%m%d-%H%M%S)
+    stdout_log="$logs_dir/linkmind-$timestamp.out.log"
+    stderr_log="$logs_dir/linkmind-$timestamp.err.log"
+    mkdir -p "$logs_dir"
+
+    echo "Starting LinkMind and waiting for http://localhost:8080 ..."
+    (
+        cd "$LINKMIND_DIR"
+        exec java -jar "$JAR_NAME" --enable-sync=false
+    ) >"$stdout_log" 2>"$stderr_log" &
+    pid=$!
+
+    attempt=1
+    while [ "$attempt" -le 30 ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        if command -v curl >/dev/null 2>&1; then
+            if curl -fsS --max-time 3 -o /dev/null "http://localhost:8080/"; then
+                echo "LinkMind started successfully: http://localhost:8080/"
+                echo "Startup logs: $stdout_log"
+                return 0
+            fi
+        elif command -v wget >/dev/null 2>&1; then
+            if wget -q --timeout=3 -O /dev/null "http://localhost:8080/"; then
+                echo "LinkMind started successfully: http://localhost:8080/"
+                echo "Startup logs: $stdout_log"
+                return 0
+            fi
+        else
+            echo "Error: curl or wget is required to verify LinkMind startup."
+            kill "$pid" 2>/dev/null || true
+            return 1
+        fi
+        sleep 2
+        attempt=$((attempt + 1))
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    echo "Error: LinkMind did not become available at http://localhost:8080/."
+    echo "Startup logs: $stdout_log"
+    if [ -f "$stderr_log" ]; then
+        tail -n 40 "$stderr_log" || true
+    fi
+    return 1
+}
+
 update_jar_entry_from_file() {
     jar_file="$1"
     entry_name="$2"
@@ -382,15 +434,14 @@ java -cp "$JAR_PATH" ai.starter.InstallerUtil \
     exit $rc
 }
 
-# 6. Success message
+# The setup phase completed. Do not claim the application is usable until its HTTP endpoint responds.
 echo ""
-echo "LinkMind installed successfully!"
+echo "LinkMind installation setup completed."
 echo ""
 
 # 7. Optionally start LinkMind
 if read_yes_no "Would you like to start LinkMind now?"; then
-    cd "$LINKMIND_DIR"
-    java -jar "$JAR_NAME" --enable-sync=false
+    start_linkmind_and_wait || exit 1
 else
     echo "You can start LinkMind later by running:"
     echo "  cd $LINKMIND_DIR && java -jar $JAR_NAME --enable-sync=false"

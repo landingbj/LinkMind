@@ -236,6 +236,46 @@ function Install-LinkMind {
         }
     }
 
+    function Start-LinkMindAndWait {
+        param([string]$InstallDir, [string]$JarFilePath)
+
+        $logsDir = Join-Path $InstallDir "logs"
+        New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
+        $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
+        $stdoutLog = Join-Path $logsDir "linkmind-$timestamp.out.log"
+        $stderrLog = Join-Path $logsDir "linkmind-$timestamp.err.log"
+
+        Write-Host "Starting LinkMind and waiting for http://localhost:8080 ..."
+        $process = Start-Process -FilePath "java" -WorkingDirectory $InstallDir -PassThru `
+            -ArgumentList @("-jar", ('"{0}"' -f $JarFilePath), "--enable-sync=false") `
+            -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+
+        for ($attempt = 1; $attempt -le 30; $attempt++) {
+            if ($process.HasExited) {
+                break
+            }
+            try {
+                $response = Invoke-WebRequest -Uri "http://localhost:8080/" -UseBasicParsing -TimeoutSec 3
+                if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) {
+                    Write-Host "LinkMind started successfully: http://localhost:8080/"
+                    Write-Host "Startup logs: $stdoutLog"
+                    return $true
+                }
+            } catch {}
+            Start-Sleep -Seconds 2
+        }
+
+        if (-not $process.HasExited) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host "Error: LinkMind did not become available at http://localhost:8080/."
+        Write-Host "Startup logs: $stdoutLog"
+        if (Test-Path $stderrLog) {
+            Get-Content -Path $stderrLog -Tail 40 -ErrorAction SilentlyContinue
+        }
+        return $false
+    }
+
     $skillsRoot = ""
     $installMedusa = $false
     $installSkills = $false
@@ -375,16 +415,17 @@ function Install-LinkMind {
         return
     }
 
-    # 6. Success message
+    # The setup phase completed. Do not claim the application is usable until its HTTP endpoint responds.
     Write-Host ""
-    Write-Host "LinkMind installed successfully!"
+    Write-Host "LinkMind installation setup completed."
     Write-Host ""
 
     # 7. Optionally start LinkMind
     $startNow = Read-YesNo "Would you like to start LinkMind now?"
     if ($startNow) {
-        Set-Location $linkMindDir
-        java -jar $jarName "--enable-sync=false"
+        if (-not (Start-LinkMindAndWait -InstallDir $linkMindDir -JarFilePath $jarPath)) {
+            return
+        }
     } else {
         Write-Host "You can start LinkMind later by running:"
         Write-Host "  cd $linkMindDir && java -jar $jarName --enable-sync=false"

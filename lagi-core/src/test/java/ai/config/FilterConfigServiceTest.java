@@ -190,6 +190,12 @@ class FilterConfigServiceTest {
     }
 
     @Test
+    void defaultContextRegexDoesNotNeedAnEscapedListDelimiter() {
+        assertEquals(Collections.singletonList("根据\\w?\\w?\\w?\\w?\\w?\\w?上下文"),
+                FilterConfigService.convert2ListRules("根据\\w?\\w?\\w?\\w?\\w?\\w?上下文"));
+    }
+
+    @Test
     void chineseSeparatedSensitiveInputRulesApplyAfterRuntimeRefresh() throws Exception {
         useTempDb("chinese-separator-saas.db");
         FilterConfigService.add(sensitiveConfig("赌博，赌博场，稳赚不赔，线上堵场，博彩，下注，炸金花",

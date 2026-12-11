@@ -12,6 +12,7 @@ ENV SERVER_ADDRESS=0.0.0.0 \
     SERVER_PORT=8080 \
     CONFIG_DIR=/opt/linkmind/config \
     DATA_DIR=/var/lib/linkmind/data \
+    LINKMIND_MAINTENANCE_FILE=/run/linkmind-update/linkmind-maintenance.json \
     JAVA_OPTS="-Xms512m -Xmx1024m"
 
 WORKDIR /opt/linkmind
@@ -34,6 +35,7 @@ USER root
 
 VOLUME ["/opt/linkmind/config", "/var/lib/linkmind/data"]
 EXPOSE 8080
+STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \
     CMD curl --fail --silent --show-error --max-time 8 "http://127.0.0.1:${SERVER_PORT}/health" || exit 1

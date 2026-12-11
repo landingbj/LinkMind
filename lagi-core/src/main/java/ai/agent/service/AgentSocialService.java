@@ -2,6 +2,7 @@ package ai.agent.service;
 
 import ai.agent.pojo.SocialChannelMessage;
 import ai.agent.util.AgentSocialUtil;
+import ai.common.lifecycle.LinkMindLifecycle;
 import ai.config.ContextLoader;
 import ai.llm.hook.impl.TokenChargeImpl;
 import ai.llm.hook.impl.TokenStatisticsImpl;
@@ -360,6 +361,10 @@ public class AgentSocialService {
      * Exposed for tests / manual triggering.
      */
     public void runOnce() {
+        if (!LinkMindLifecycle.isBusinessWriteAllowed()) {
+            log.info("AgentSocialService pass skipped while LinkMind is in maintenance mode");
+            return;
+        }
         try {
             List<Long> channelIds = queueService.getSentMessageQueueCache().keys();
             if (channelIds == null || channelIds.isEmpty()) {

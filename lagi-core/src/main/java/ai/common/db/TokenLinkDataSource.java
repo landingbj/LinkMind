@@ -75,6 +75,11 @@ public final class TokenLinkDataSource {
     }
 
     public static synchronized void resetForTests() {
+        close();
+    }
+
+    /** Releases SQLite handles during a controlled container shutdown. */
+    public static synchronized void close() {
         HikariDataSource current = dataSource;
         dataSource = null;
         databasePath = null;

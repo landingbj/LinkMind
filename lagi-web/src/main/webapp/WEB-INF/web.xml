@@ -43,6 +43,15 @@
         <url-pattern>/*</url-pattern>
     </filter-mapping>
 
+    <filter>
+        <filter-name>MaintenanceGate</filter-name>
+        <filter-class>ai.servlet.filter.MaintenanceGateFilter</filter-class>
+    </filter>
+    <filter-mapping>
+        <filter-name>MaintenanceGate</filter-name>
+        <url-pattern>/*</url-pattern>
+    </filter-mapping>
+
     <servlet>
         <servlet-name>search</servlet-name>
         <servlet-class>ai.servlet.SearchServlet</servlet-class>

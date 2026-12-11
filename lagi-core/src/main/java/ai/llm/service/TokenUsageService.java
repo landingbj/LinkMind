@@ -1,5 +1,6 @@
 package ai.llm.service;
 
+import ai.common.lifecycle.LinkMindLifecycle;
 import ai.common.utils.LRUCache;
 import ai.account.LocalUserApiKeyService;
 import ai.config.ContextLoader;
@@ -113,6 +114,10 @@ public class TokenUsageService {
     }
 
     public void recordUsage(String id, String apiKey, String modelName, Usage usage) {
+        if (!LinkMindLifecycle.isBusinessWriteAllowed()) {
+            log.info("recordUsage deferred: LinkMind is in maintenance mode");
+            return;
+        }
         if (!ApikeyUtil.isLandingKey(apiKey)) {
             return;
         }
@@ -134,6 +139,9 @@ public class TokenUsageService {
             TokenUsageQueue.TokenUsageRecord record = takeRecord();
             if (record == null) {
                 continue;
+            }
+            while (!LinkMindLifecycle.isBusinessWriteAllowed()) {
+                sleepSilently(RETRY_INTERVAL_MILLIS);
             }
             String body = buildCalculateUsagePayload(record);
             while (true) {

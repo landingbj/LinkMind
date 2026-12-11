@@ -4,6 +4,7 @@ import ai.common.pojo.VectorStoreConfig;
 import ai.common.utils.LRUCache;
 import ai.dto.openclaw.*;
 import ai.vector.VectorStoreService;
+import ai.common.lifecycle.LinkMindLifecycle;
 import ai.vector.pojo.*;
 import lombok.extern.slf4j.Slf4j;
 
@@ -56,6 +57,9 @@ public class OpenClawService {
     }
 
     private static void clearOldSessions() {
+        if (!LinkMindLifecycle.isBusinessWriteAllowed()) {
+            return;
+        }
         List<VectorCollection> collections = vectorStoreService.listCollections();
         if (collections == null || collections.isEmpty()) {
             return;

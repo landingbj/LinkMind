@@ -51,6 +51,15 @@ public class HikariDS {
         return saasConfig.getJdbcUrl();
     }
 
+    /** Releases SQLite handles during a controlled container shutdown. */
+    public static synchronized void close() {
+        HikariDataSource current = saasDS;
+        saasDS = null;
+        if (current != null) {
+            current.close();
+        }
+    }
+
     private static void resetDataSource(String jdbcUrlOverride) {
         HikariDataSource previous = saasDS;
         if (previous != null) {

@@ -1,5 +1,8 @@
 package ai.starter;
 
+import ai.common.db.HikariDS;
+import ai.common.db.TokenLinkDataSource;
+import ai.common.lifecycle.LinkMindLifecycle;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.Context;
 import org.apache.catalina.connector.Connector;
@@ -17,6 +20,7 @@ import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -68,9 +72,28 @@ public final class TomcatUtil {
         jarScanner.setScanAllFiles(false);
 
         tomcat.start();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            log.info("Shutdown requested; rejecting new business work and waiting for {} active requests.",
+                    LinkMindLifecycle.activeBusinessRequests());
+            LinkMindLifecycle.beginShutdownAndAwait(Duration.ofSeconds(175));
+            closeDataSources();
+        }, "linkmind-graceful-shutdown"));
         String logHost = (host == null || host.isEmpty()) ? "0.0.0.0" : host;
         log.info("Server started on http://{}:{}", logHost, port);
         tomcat.getServer().await();
+    }
+
+    private static void closeDataSources() {
+        try {
+            HikariDS.close();
+        } catch (RuntimeException e) {
+            log.warn("Failed to close SaaS data source during shutdown", e);
+        }
+        try {
+            TokenLinkDataSource.close();
+        } catch (RuntimeException e) {
+            log.warn("Failed to close TokenLink data source during shutdown", e);
+        }
     }
 
     /**

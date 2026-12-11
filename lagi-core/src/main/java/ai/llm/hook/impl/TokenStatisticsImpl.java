@@ -2,6 +2,7 @@ package ai.llm.hook.impl;
 
 import ai.annotation.Component;
 import ai.annotation.Order;
+import ai.common.lifecycle.LinkMindLifecycle;
 import ai.common.ModelService;
 import ai.llm.dao.TokenStatisticsDao;
 import ai.llm.hook.AfterModel;
@@ -62,6 +63,9 @@ public class TokenStatisticsImpl implements AfterModel {
     }
 
     private void recordUsage(ModelContext context, Usage usage) {
+        if (!LinkMindLifecycle.isBusinessWriteAllowed()) {
+            return;
+        }
         long total = usage.getTotal_tokens();
         if (total <= 0) {
             return;
@@ -76,8 +80,11 @@ public class TokenStatisticsImpl implements AfterModel {
         String sessionId = resolveSessionId(context);
         String userId = resolveAccountUserId(context);
         Long userApiKeyId = resolveAccountUserApiKeyId(context);
-        ASYNC_SAVE.execute(() -> tokenStatisticsDao.insert(
-                prompt, cachedInput, completion, total, saved, provider, model, sessionId, userId, userApiKeyId));
+        ASYNC_SAVE.execute(() -> {
+            if (LinkMindLifecycle.isBusinessWriteAllowed()) {
+                tokenStatisticsDao.insert(prompt, cachedInput, completion, total, saved, provider, model, sessionId, userId, userApiKeyId);
+            }
+        });
     }
 
     private long cachedInputTokens(Usage usage, long promptTokens) {

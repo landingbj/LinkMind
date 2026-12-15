@@ -9,6 +9,7 @@ import ai.llm.service.TokenUsageService;
 import ai.openai.pojo.ChatCompletionResult;
 import ai.openai.pojo.Usage;
 import io.reactivex.Observable;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Order(4)
 @Component
 @ConditionalOnProperty(name = "functions.chat.token_charge", havingValue = "true")
+@Slf4j
 public class TokenChargeImpl implements AfterModel {
 
     private final TokenUsageService tokenUsageService = TokenUsageService.getInstance();
@@ -51,6 +53,11 @@ public class TokenChargeImpl implements AfterModel {
                     charged.set(true);
                     charge(context, chunk);
                 }
+            }
+        }).doOnComplete(() -> {
+            if (!charged.get()) {
+                log.error("Streaming response completed without usage; no billing event was created for model={}",
+                        context.getRequest() == null ? null : context.getRequest().getModel());
             }
         });
     }

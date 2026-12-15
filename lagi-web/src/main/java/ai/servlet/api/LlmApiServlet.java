@@ -18,6 +18,7 @@ import ai.llm.routing.BringYourOwnKeyRouter;
 import ai.localkey.LocalBoxKey;
 import ai.localkey.LocalBoxKeyService;
 import ai.llm.schedule.QueueSchedule;
+import ai.llm.service.BillingModelRegistry;
 import ai.llm.service.CompletionsService;
 import ai.llm.service.LlmRouterDispatcher;
 import ai.llm.utils.CompletionUtil;
@@ -287,6 +288,22 @@ public class LlmApiServlet extends BaseServlet {
                         "This LinkMind API key requires a configured cloud model alias for the requested model.");
                 outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
                 return;
+            }
+            if (!BillingModelRegistry.isBillable(chatCompletionRequest.getModel())) {
+                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                ChatCompletionResult chatCompletionResult = LLMErrorConstants.errorResponse(chatCompletionRequest,
+                        LLMErrorConstants.INVALID_REQUEST_ERROR,
+                        "The requested model is not registered with a valid SaaS billing price.");
+                outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
+                return;
+            }
+            if (Boolean.TRUE.equals(chatCompletionRequest.getStream())) {
+                Map<String, Object> streamOptions = chatCompletionRequest.getStream_options();
+                if (streamOptions == null) {
+                    streamOptions = new HashMap<String, Object>();
+                    chatCompletionRequest.setStream_options(streamOptions);
+                }
+                streamOptions.put("include_usage", true);
             }
             // Stage 2 is user-owned SaaS access: the submitted LinkMind key,
             // not the box's configured Landing key, is forwarded to cloud.

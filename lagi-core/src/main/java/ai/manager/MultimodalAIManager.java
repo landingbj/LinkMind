@@ -13,6 +13,7 @@ import ai.image.adapter.ImageEnhanceAdapter;
 import ai.llm.adapter.ILlmAdapter;
 import ai.llm.routing.BringYourOwnKeyRouter;
 import ai.llm.responses.ResponseProtocolUtil;
+import ai.llm.service.BillingModelRegistry;
 import ai.wrapper.IWrapper;
 import ai.ocr.IOcr;
 import ai.oss.UniversalOSS;
@@ -43,7 +44,19 @@ public class MultimodalAIManager {
         if(models == null || models.isEmpty()) {
             return;
         }
+        boolean tokenChargeEnabled = isTokenChargeEnabled(modelFunctions);
+        if (tokenChargeEnabled) {
+            BillingModelRegistry.refreshFromSaas();
+        }
         List<ModelService> modelServices = convertModels2Services(models);
+        if (tokenChargeEnabled) {
+            BillingModelRegistry.logUnbillableConfiguredModels(modelServices.stream()
+                    .filter(ILlmAdapter.class::isInstance)
+                    .map(ModelService::getModel)
+                    .filter(Objects::nonNull)
+                    .flatMap(modelNames -> Arrays.stream(modelNames.split(",")))
+                    .collect(Collectors.toList()));
+        }
         modelServices.forEach(modelService -> {
             String modelListStr = modelService.getModel();
             List<String> modelNameList = Arrays.stream(modelListStr.split(",")).map(String::trim).collect(Collectors.toList());
@@ -89,6 +102,12 @@ public class MultimodalAIManager {
                 register(modelNameList, TranslateManager.getInstance(), (TranslateAdapter) modelService, modelFunctions.getTranslate());
             }
         });
+    }
+
+    private static boolean isTokenChargeEnabled(ModelFunctions modelFunctions) {
+        return modelFunctions != null
+                && modelFunctions.getChat() != null
+                && Boolean.TRUE.equals(modelFunctions.getChat().getTokenCharge());
     }
 
     @SuppressWarnings("unchecked")

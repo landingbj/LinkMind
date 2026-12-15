@@ -111,13 +111,18 @@ public class TokenUsageService {
         if (!ApikeyUtil.isLandingKey(apiKey)) {
             return;
         }
+        String billableModelName = BillingModelRegistry.resolveBillableModelName(modelName);
+        if (!BillingModelRegistry.isBillable(billableModelName)) {
+            log.error("Billing event rejected locally because model is absent from the registration snapshot: {}", modelName);
+            return;
+        }
         if (usageCache.get(id) != null) {
             return;
         }
         if (isBlank(apiKey) || isBlank(modelName) || usage == null) {
             return;
         }
-        boolean offered = tokenUsageQueue.enqueue(apiKey.trim(), modelName.trim(), usage);
+        boolean offered = tokenUsageQueue.enqueue(apiKey.trim(), billableModelName, usage);
         if (!offered) {
             log.warn("Token usage enqueue skipped");
         }

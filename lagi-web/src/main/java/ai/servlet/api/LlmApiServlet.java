@@ -277,6 +277,18 @@ public class LlmApiServlet extends BaseServlet {
         // (qwen-plus -> Alibaba/qwen-plus) before considering local BYOK.
         boolean landingKey = localKey == null && ApikeyUtil.isLandingKey(apiKey);
         if (landingKey) {
+            // Billing follows the model identity supplied by the client. Route
+            // aliasing below may add a provider prefix, which must not change
+            // the SaaS model row selected for balance deduction.
+            BillingModelRegistry.BillingModel billingModel = BillingModelRegistry.resolve(chatCompletionRequest.getModel());
+            if (billingModel == null) {
+                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                ChatCompletionResult chatCompletionResult = LLMErrorConstants.errorResponse(chatCompletionRequest,
+                        LLMErrorConstants.INVALID_REQUEST_ERROR,
+                        "The requested model is not registered with a valid SaaS billing price.");
+                outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
+                return;
+            }
             String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel());
             if (cloudModel != null) {
                 chatCompletionRequest.setModel(cloudModel);
@@ -289,14 +301,8 @@ public class LlmApiServlet extends BaseServlet {
                 outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
                 return;
             }
-            if (!BillingModelRegistry.isBillable(chatCompletionRequest.getModel())) {
-                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-                ChatCompletionResult chatCompletionResult = LLMErrorConstants.errorResponse(chatCompletionRequest,
-                        LLMErrorConstants.INVALID_REQUEST_ERROR,
-                        "The requested model is not registered with a valid SaaS billing price.");
-                outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
-                return;
-            }
+            chatCompletionRequest.setBillingModelId(billingModel.getModelId());
+            chatCompletionRequest.setBillingModelName(billingModel.getModelName());
             if (Boolean.TRUE.equals(chatCompletionRequest.getStream())) {
                 Map<String, Object> streamOptions = chatCompletionRequest.getStream_options();
                 if (streamOptions == null) {

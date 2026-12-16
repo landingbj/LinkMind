@@ -73,6 +73,15 @@ public class ChatCompletionRequest {
     @JsonIgnore
     private transient String selectedBackendApiKey;
     /**
+     * SaaS billing identity resolved before a cloud alias is forwarded to a
+     * provider adapter. It stays separate from {@link #model}, because final
+     * routing may strip provider prefixes from that field.
+     */
+    @JsonIgnore
+    private transient Integer billingModelId;
+    @JsonIgnore
+    private transient String billingModelName;
+    /**
      * True when the caller's API key is the one-time upstream credential.
      * Proxy key-pool selection must not replace {@link #selectedBackendApiKey}
      * in this case.
@@ -122,5 +131,7 @@ public class ChatCompletionRequest {
         target.setAccountUserId(accountUserId);
         target.setAccountLocalKeyId(accountLocalKeyId);
         target.setRouteSource(routeSource);
+        target.setBillingModelId(billingModelId);
+        target.setBillingModelName(billingModelName);
     }
 }

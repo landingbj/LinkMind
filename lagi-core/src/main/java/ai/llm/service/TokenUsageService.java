@@ -4,11 +4,11 @@ import ai.common.utils.LRUCache;
 import ai.config.ContextLoader;
 import ai.openai.pojo.ChatCompletionRequest;
 import ai.openai.pojo.ChatCompletionResult;
+import ai.openai.pojo.CompletionTokensDetails;
 import ai.openai.pojo.Usage;
 import ai.openai.pojo.PromptTokensDetails;
 import ai.utils.AiGlobal;
 import ai.utils.ApikeyUtil;
-import ai.utils.ModelNameUtil;
 import ai.utils.OkHttpUtil;
 import ai.utils.OkHttpUtil.HttpPostResult;
 import com.google.gson.Gson;
@@ -71,16 +71,17 @@ public class TokenUsageService {
             log.debug("recordUsage skipped: result or usage is null");
             return;
         }
-        String modelName = resolveModelName(request, result);
-        if (isBlank(modelName)) {
-            log.debug("[{}] recordUsage skipped: model name is blank (id={})", maskApiKey(effectiveApiKey), result.getId());
+        BillingModelRegistry.BillingModel billingModel = resolveBillingModel(request, result);
+        if (billingModel == null) {
+            log.error("[{}] recordUsage skipped: no billable model identity was resolved (id={})",
+                    maskApiKey(effectiveApiKey), result.getId());
             return;
         }
         log.info("[{}] recordUsage id={}, model={}, promptTokens={}, completionTokens={}", maskApiKey(effectiveApiKey),
-                result.getId(), modelName,
+                result.getId(), billingModel.getModelName(),
                 result.getUsage().getPrompt_tokens(),
                 result.getUsage().getCompletion_tokens());
-        recordUsage(result.getId(), effectiveApiKey, modelName, result.getUsage());
+        recordUsage(result.getId(), effectiveApiKey, billingModel, result.getUsage());
     }
 
     /**
@@ -101,9 +102,15 @@ public class TokenUsageService {
         }
     }
 
-    private String resolveModelName(ChatCompletionRequest request, ChatCompletionResult result) {
-        return ModelNameUtil.resolveBillingModelName(
-                request == null ? null : request.getModel(),
+    private BillingModelRegistry.BillingModel resolveBillingModel(ChatCompletionRequest request,
+                                                                   ChatCompletionResult result) {
+        if (request != null && request.getBillingModelId() != null) {
+            BillingModelRegistry.BillingModel billingModel = BillingModelRegistry.resolveById(request.getBillingModelId());
+            if (billingModel != null) {
+                return billingModel;
+            }
+        }
+        return BillingModelRegistry.resolve(request == null ? null : request.getModel(),
                 result == null ? null : result.getModel());
     }
 
@@ -111,18 +118,25 @@ public class TokenUsageService {
         if (!ApikeyUtil.isLandingKey(apiKey)) {
             return;
         }
-        String billableModelName = BillingModelRegistry.resolveBillableModelName(modelName);
-        if (!BillingModelRegistry.isBillable(billableModelName)) {
-            log.error("Billing event rejected locally because model is absent from the registration snapshot: {}", modelName);
+        recordUsage(id, apiKey, BillingModelRegistry.resolve(modelName), usage);
+    }
+
+    private void recordUsage(String id, String apiKey, BillingModelRegistry.BillingModel billingModel, Usage usage) {
+        if (!ApikeyUtil.isLandingKey(apiKey)) {
+            return;
+        }
+        if (billingModel == null) {
+            log.error("Billing event rejected locally because its model is absent from the registration snapshot");
             return;
         }
         if (usageCache.get(id) != null) {
             return;
         }
-        if (isBlank(apiKey) || isBlank(modelName) || usage == null) {
+        if (isBlank(apiKey) || usage == null) {
             return;
         }
-        boolean offered = tokenUsageQueue.enqueue(apiKey.trim(), billableModelName, usage);
+        boolean offered = tokenUsageQueue.enqueue(apiKey.trim(), billingModel.getModelId(), billingModel.getModelName(),
+                resolveBillingMode(usage), usage);
         if (!offered) {
             log.warn("Token usage enqueue skipped");
         }
@@ -161,7 +175,9 @@ public class TokenUsageService {
     private String buildCalculateUsagePayload(TokenUsageQueue.TokenUsageRecord record) {
         Map<String, Object> payload = new HashMap<String, Object>();
         payload.put("apiKey", record.getApiKey());
+        payload.put("modelId", record.getModelId());
         payload.put("modelName", record.getModelName());
+        payload.put("billingMode", record.getBillingMode());
         Usage u = record.getUsage();
         payload.put("inputTokens", u == null ? 0L : u.getPrompt_tokens());
         payload.put("cachedInputTokens", cachedInputTokens(u));
@@ -176,6 +192,11 @@ public class TokenUsageService {
         PromptTokensDetails details = usage.getPrompt_tokens_details();
         long cached = details == null ? usage.getPrompt_cache_hit_tokens() : details.getCached_tokens();
         return Math.min(Math.max(0L, cached), Math.max(0L, usage.getPrompt_tokens()));
+    }
+
+    private String resolveBillingMode(Usage usage) {
+        CompletionTokensDetails details = usage == null ? null : usage.getCompletion_tokens_details();
+        return details != null && details.getReasoning_tokens() > 0 ? "reasoning" : "standard";
     }
 
     private static boolean isBlank(String s) {

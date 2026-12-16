@@ -166,6 +166,7 @@ public class ChatCompletionUtil {
         cloned.setResponse_format(request.getResponse_format());
         cloned.setStream_options(request.getStream_options());
         cloned.setLogprobs(request.getLogprobs());
+        request.copyAccountAttributionTo(cloned);
         if (request.getMessages() != null) {
             List<ChatMessage> clonedMessages = new ArrayList<>();
             for (ChatMessage message : request.getMessages()) {

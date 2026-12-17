@@ -122,14 +122,14 @@ functions:
       priority: 10
 
   speech2text:
-    - backend: qwen
-      model: asr
+    - backend: qwen-multimodal
+      model: qwen3-asr-flash
       enable: true
       priority: 10
 
   text2speech:
-    - backend: landing
-      model: tts
+    - backend: qwen-multimodal
+      model: qwen3-tts-flash
       enable: true
       priority: 10
 
@@ -141,20 +141,28 @@ functions:
       others: your-speak-id
 
   text2image:
+    - backend: qwen-multimodal
+      model: qwen-image-2.0
+      enable: true
+      priority: 10
     - backend: spark
       model: tti
       enable: true
-      priority: 10
+      priority: 5
     - backend: ernie
       model: Stable-Diffusion-XL
       enable: true
       priority: 5
 
   image2text:
+    - backend: qwen-multimodal
+      model: qwen3-vl-plus
+      enable: true
+      priority: 10
     - backend: ernie
       model: Fuyu-8B
       enable: true
-      priority: 10
+      priority: 5
 
   image2enhance:
     - backend: ernie
@@ -163,14 +171,18 @@ functions:
       priority: 10
 
   text2video:
+    - backend: seedance
+      model: doubao-seedance-2-5-260628
+      enable: true
+      priority: 10
     - backend: landing
       model: video
       enable: true
-      priority: 10
+      priority: 5
 
   image2video:
-    - backend: qwen
-      model: vision
+    - backend: seedance
+      model: doubao-seedance-2-5-260628
       enable: true
       priority: 10
 

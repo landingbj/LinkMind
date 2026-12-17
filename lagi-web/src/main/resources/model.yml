@@ -144,15 +144,23 @@ models:
   - name: seedance
     type: ByteDance
     enable: false
-    # Use the exact model IDs enabled for the Ark account. The names below are
-    # the current LinkMind aliases for the five supported Seedance offerings.
-    model: doubao-seedance-2-5,doubao-seedance-2-0,doubao-seedance-1-5-pro,doubao-seedance-1-0-pro,doubao-seedance-1-0-pro-fast
+    # Use the exact model IDs enabled for the Ark account.
+    model: doubao-seedance-2-5-260628
     driver: ai.video.adapter.impl.SeedanceVideoAdapter
     api_key: your-api-key
-    # Override only when your Ark region or API version has a different endpoint.
     api_address: https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks
-    # Required only when image-to-video receives local files rather than public URLs.
-    # oss: landing
+    oss: landing
+
+  # Qwen's audio and image-generation APIs are native DashScope APIs, distinct
+  # from the OpenAI-compatible chat endpoint used by the qwen LLM entry.
+  - name: qwen-multimodal
+    type: Alibaba
+    enable: false
+    model: qwen3-vl-plus,qwen3-asr-flash,qwen3-tts-flash,qwen-image-2.0
+    driver: ai.multimodal.adapter.impl.QwenMultimodalAdapter
+    api_key: your-api-key
+    api_address: https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
+    oss: landing
 
   # Claude is a next generation AI assistant built by Anthropic and trained to be safe, accurate, and secure to help you do your best work.
   - name: claude

@@ -2,6 +2,7 @@ package ai.multimodal.adapter.impl;
 
 import ai.audio.adapter.IAudioAdapter;
 import ai.annotation.ASR;
+import ai.annotation.ImgEnhance;
 import ai.annotation.Img2Text;
 import ai.annotation.ImgGen;
 import ai.annotation.TTS;
@@ -18,6 +19,8 @@ import ai.common.pojo.TTSRequestParam;
 import ai.common.pojo.TTSResult;
 import ai.image.adapter.IImage2TextAdapter;
 import ai.image.adapter.IImageGenerationAdapter;
+import ai.image.adapter.ImageEnhanceAdapter;
+import ai.image.pojo.ImageEnhanceRequest;
 import ai.oss.UniversalOSS;
 import ai.utils.LagiGlobal;
 import cn.hutool.core.util.StrUtil;
@@ -54,8 +57,9 @@ import java.util.concurrent.TimeUnit;
 @TTS(company = "alibaba", modelNames = "qwen3-tts-flash")
 @Img2Text(company = "alibaba", modelNames = "qwen3-vl-plus")
 @ImgGen(company = "alibaba", modelNames = "qwen-image-2.0")
+@ImgEnhance(company = "alibaba", modelNames = "qwen-image-2.1-turbo")
 public class QwenMultimodalAdapter extends ModelService
-        implements IAudioAdapter, IImage2TextAdapter, IImageGenerationAdapter {
+        implements IAudioAdapter, IImage2TextAdapter, IImageGenerationAdapter, ImageEnhanceAdapter {
 
     private static final Logger log = LoggerFactory.getLogger(QwenMultimodalAdapter.class);
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
@@ -130,6 +134,42 @@ public class QwenMultimodalAdapter extends ModelService
                 .dataType(images.get(0).getUrl() == null ? "base64" : "url")
                 .data(images)
                 .build();
+    }
+
+    @Override
+    public ai.common.pojo.ImageEnhanceResult enhance(ImageEnhanceRequest request) {
+        if (request == null || StrUtil.isBlank(request.getImageUrl())) {
+            return ai.common.pojo.ImageEnhanceResult.builder().type("base64").data(null).build();
+        }
+        try {
+            JSONArray content = new JSONArray();
+            content.add(new JSONObject().set("image", toImageReference(request.getImageUrl())));
+            content.add(new JSONObject().set("text", enhancementPrompt()));
+
+            JSONObject payload = new JSONObject();
+            payload.set("model", getModel());
+            JSONArray messages = new JSONArray();
+            messages.add(new JSONObject().set("role", "user").set("content", content));
+            payload.set("input", new JSONObject().set("messages", messages));
+            payload.set("parameters", new JSONObject()
+                    .set("n", 1)
+                    .set("prompt_extend", true)
+                    .set("watermark", false));
+
+            JSONObject response = postJson(MULTIMODAL_ENDPOINT, payload, false);
+            String image = firstGeneratedImage(response);
+            if (StrUtil.isBlank(image)) {
+                log.warn("Qwen image enhancement did not return an image");
+                return ai.common.pojo.ImageEnhanceResult.builder().type("base64").data(null).build();
+            }
+            return ai.common.pojo.ImageEnhanceResult.builder()
+                    .type(isHttpUrl(image) ? "url" : "base64")
+                    .data(image)
+                    .build();
+        } catch (Exception e) {
+            log.warn("Qwen image enhancement request failed: {}", e.getMessage());
+            return ai.common.pojo.ImageEnhanceResult.builder().type("base64").data(null).build();
+        }
     }
 
     @Override
@@ -261,12 +301,21 @@ public class QwenMultimodalAdapter extends ModelService
         try (Response response = client.newCall(request).execute()) {
             String body = response.body() == null ? "" : response.body().string();
             if (!response.isSuccessful()) {
+                log.warn("Qwen multimodal request failed with HTTP {}: {}", response.code(), compactError(body));
                 throw new RRException(response.code(), "Qwen multimodal request failed");
             }
             return JSONUtil.parseObj(body);
         } catch (IOException e) {
+            log.warn("Qwen multimodal transport request failed: {}", e.toString());
             throw new RRException("Qwen multimodal request failed");
         }
+    }
+
+    private static String compactError(String body) {
+        if (StrUtil.isBlank(body)) {
+            return "<empty response>";
+        }
+        return body.length() <= 1_000 ? body : body.substring(0, 1_000) + "...";
     }
 
     private String toImageReference(String imageUrl) throws IOException {
@@ -294,6 +343,71 @@ public class QwenMultimodalAdapter extends ModelService
             }
         }
         return "请详细描述这张图片。";
+    }
+
+    private static String enhancementPrompt() {
+        return "以输入图片为唯一参考进行高质量画质增强。严格保留原图的主体、人物身份、物体、"
+                + "构图、比例、文字和颜色，不新增、不删除、不替换任何内容。改善清晰度、细节、"
+                + "锐度、噪点和压缩伪影，输出自然真实的高质量图片。";
+    }
+
+    private static String firstGeneratedImage(JSONObject response) {
+        JSONObject output = response.getJSONObject("output");
+        if (output != null) {
+            JSONArray choices = output.getJSONArray("choices");
+            if (choices != null) {
+                for (Object choiceValue : choices) {
+                    if (!(choiceValue instanceof JSONObject)) {
+                        continue;
+                    }
+                    JSONObject message = ((JSONObject) choiceValue).getJSONObject("message");
+                    if (message == null) {
+                        continue;
+                    }
+                    String image = firstContentImage(message.get("content"));
+                    if (StrUtil.isNotBlank(image)) {
+                        return image;
+                    }
+                }
+            }
+        }
+
+        Object result = output == null ? response : output;
+        List<String> values = collectStrings(result,
+                "url", "image", "image_url", "b64_json", "base64", "base64_image");
+        for (String value : values) {
+            if (isHttpUrl(value) || value.startsWith("data:image/") || value.length() > 128) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String firstContentImage(Object content) {
+        if (content instanceof JSONObject) {
+            return imageValue((JSONObject) content);
+        }
+        if (content instanceof JSONArray) {
+            for (Object item : (JSONArray) content) {
+                if (item instanceof JSONObject) {
+                    String image = imageValue((JSONObject) item);
+                    if (StrUtil.isNotBlank(image)) {
+                        return image;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String imageValue(JSONObject content) {
+        for (String key : new String[] {"image", "image_url", "url", "b64_json", "base64", "base64_image"}) {
+            String value = content.getStr(key);
+            if (StrUtil.isNotBlank(value)) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private String visionEndpoint() {

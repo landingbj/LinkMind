@@ -165,8 +165,8 @@ functions:
       priority: 5
 
   image2enhance:
-    - backend: ernie
-      model: enhance
+    - backend: qwen-multimodal
+      model: qwen-image-2.1-turbo
       enable: true
       priority: 10
 
@@ -187,14 +187,14 @@ functions:
       priority: 10
 
   video2track:
-    - backend: landing
-      model: video
+    - backend: landing-video-track
+      model: landing-mot
       enable: true
       priority: 10
 
   video2enhance:
-    - backend: qwen
-      model: vision
+    - backend: landing-video-enhance
+      model: landing-mmediting
       enable: true
       priority: 10
 

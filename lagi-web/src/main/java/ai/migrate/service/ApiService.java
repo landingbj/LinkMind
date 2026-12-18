@@ -78,7 +78,6 @@ public class ApiService {
     
     public String enhanceImage(String lastImageFile, HttpServletRequest req) throws IOException {
         File file = new File(lastImageFile);
-        String imageUrl = FileUploadUtil.enhanceImageUpload(file);
 
         ServletContext context = req.getServletContext();
         String rootPath = context.getRealPath("");
@@ -88,7 +87,17 @@ public class ApiService {
             tempDir.mkdirs();
         }
         JsonObject finalResult = new JsonObject();
-        ImageEnhanceResult enhance = allImageService.enhance(ImageEnhanceRequest.builder().imageUrl(imageUrl).build());
+        // Qwen image editing accepts a data URI. Supplying the uploaded local file lets
+        // the adapter encode it directly and avoids relying on a public object-store URL.
+        ImageEnhanceResult enhance = allImageService.enhance(
+                ImageEnhanceRequest.builder()
+                        .model("qwen-image-2.1-turbo")
+                        .imageUrl(file.getAbsolutePath())
+                        .build());
+        if (enhance == null || enhance.getData() == null || enhance.getData().trim().isEmpty()) {
+            finalResult.addProperty("status", "failed");
+            return gson.toJson(finalResult);
+        }
         WhisperResponse whisperResponse1;
         if(Objects.equals(enhance.getType(), "url")) {
             whisperResponse1= DownloadUtils.downloadFile(enhance.getData(), "png",filePath);

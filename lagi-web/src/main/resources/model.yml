@@ -13,6 +13,24 @@ models:
     driver: ai.wrapper.impl.LandingAdapter
     api_key: your-api-key # https://saas.linkmind.top/
 
+  # Legacy Landing object tracking remains available through VideoService.
+  # It only registers the tracking endpoint and uses the existing Landing OSS
+  # provider to supply the public video URL required by that service.
+  - name: landing-video-track
+    type: Landing
+    enable: true
+    model: landing-mot
+    driver: ai.video.adapter.impl.LandingVideoTrackAdapter
+    oss: landing
+
+  # Legacy Landing video enhancement through VideoService.mmeditingInference.
+  - name: landing-video-enhance
+    type: Landing
+    enable: true
+    model: landing-mmediting
+    driver: ai.video.adapter.impl.LandingVideoEnhanceAdapter
+    oss: landing
+
   # FastChat is an open platform designed for training, deploying, and evaluating chatbots based on large language models.
   - name: fastchat
     type: Vicuna
@@ -156,7 +174,7 @@ models:
   - name: qwen-multimodal
     type: Alibaba
     enable: false
-    model: qwen3-vl-plus,qwen3-asr-flash,qwen3-tts-flash,qwen-image-2.0
+    model: qwen3-vl-plus,qwen3-asr-flash,qwen3-tts-flash,qwen-image-2.0,qwen-image-2.1-turbo
     driver: ai.multimodal.adapter.impl.QwenMultimodalAdapter
     api_key: your-api-key
     api_address: https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions

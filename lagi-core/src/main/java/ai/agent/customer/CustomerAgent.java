@@ -41,8 +41,10 @@ public class CustomerAgent extends Agent<ChatCompletionRequest, ChatCompletionRe
             return;
         }
     }
-    private ChatCompletionResult callLLm(String prompt, List<List<String>> history, String userMsg) {
+    private ChatCompletionResult callLLm(ChatCompletionRequest source, String prompt,
+                                         List<List<String>> history, String userMsg) {
         ChatCompletionRequest request = new ChatCompletionRequest();
+        copyInvocationContext(source, request);
         List<ChatMessage> chatMessages = new ArrayList<>();
         ChatMessage systemMessage = new ChatMessage();
         systemMessage.setContent(prompt);
@@ -66,9 +68,26 @@ public class CustomerAgent extends Agent<ChatCompletionRequest, ChatCompletionRe
         chatMessages.add(userMessage);
         request.setMax_tokens(1024);
         request.setTemperature(0);
+        request.setStream(false);
         request.setMessages(chatMessages);
         System.out.println("request = " + gson.toJson(request));
         return completionsService.completions(request);
+    }
+
+    private void copyInvocationContext(ChatCompletionRequest source, ChatCompletionRequest target) {
+        if (source == null) {
+            return;
+        }
+        target.setModel(source.getModel());
+        target.setApiKey(source.getApiKey());
+        target.setUserApiKey(source.getUserApiKey());
+        target.setSessionId(source.getSessionId());
+        target.setKeyPoolSessionId(source.getKeyPoolSessionId());
+        target.setSelectedBackendApiKey(source.getSelectedBackendApiKey());
+        target.setUseCallerProvidedApiKey(source.getUseCallerProvidedApiKey());
+        target.setBillingModelId(source.getBillingModelId());
+        target.setBillingModelName(source.getBillingModelName());
+        source.copyAccountAttributionTo(target);
     }
 
     private String genPrompt(String question, String agent_scratch) {
@@ -90,7 +109,7 @@ public class CustomerAgent extends Agent<ChatCompletionRequest, ChatCompletionRe
             String prompt = genPrompt(question, agent_scratch.toString());
             long start = System.currentTimeMillis();
             System.out.println("开始调用大模型");
-            ChatCompletionResult result = callLLm(prompt, history, user_msg);
+            ChatCompletionResult result = callLLm(data, prompt, history, user_msg);
             System.out.println("结束调用大模型, 耗时：" + (System.currentTimeMillis()  - start));
             String answer = result.getChoices().get(0).getMessage().getContent();
             System.out.println("调用结果：" + answer);

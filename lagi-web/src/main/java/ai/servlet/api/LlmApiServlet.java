@@ -188,6 +188,13 @@ public class LlmApiServlet extends BaseServlet {
     private void go(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         resp.setContentType("application/json;charset=utf-8");
         LLmRequest lLmRequest = reqBodyToObj(req, LLmRequest.class);
+        applyRequestContext(req, req.getSession(), lLmRequest);
+        if (StrUtil.isBlank(lLmRequest.getModel())) {
+            lLmRequest.setModel(resolveDefaultChatModel());
+        }
+        if (!prepareRequestRouting(resp, lLmRequest)) {
+            return;
+        }
         ChatCompletionResult work = defaultWorker.work(lLmRequest.getWorker(), lLmRequest);
         if (work == null || work.getChoices() == null || work.getChoices().isEmpty()) {
             ChatCompletionResult error = LLMErrorConstants.errorResponse(lLmRequest,
@@ -256,84 +263,13 @@ public class LlmApiServlet extends BaseServlet {
     protected void executeCompletion(HttpServletRequest req, HttpServletResponse resp,
                                      ChatCompletionRequest chatCompletionRequest) throws IOException {
         resp.setContentType("application/json;charset=utf-8");
+        if (!prepareRequestRouting(resp, chatCompletionRequest)) {
+            return;
+        }
         PrintWriter out = resp.getWriter();
         String apiKey = chatCompletionRequest.getApiKey();
-
         ExtraBody extraBody = chatCompletionRequest.getExtraBody();
         String mateUrl = extraBody != null ? extraBody.getMateUrl() : null;
-
-        LocalBoxKey localKey = authenticateLocalKey(apiKey, resp, chatCompletionRequest);
-        if (LocalBoxKeyService.isLocalKey(apiKey) && localKey == null) {
-            return;
-        }
-        if (localKey != null) {
-            if (!routeLocalKeyRequest(localKey, resp, chatCompletionRequest)) {
-                return;
-            }
-        }
-
-        // A LinkMind SaaS key is authoritative even when a client keeps an
-        // unprefixed model name. Resolve it to the configured cloud alias
-        // (qwen-plus -> Alibaba/qwen-plus) before considering local BYOK.
-        boolean landingKey = localKey == null && ApikeyUtil.isLandingKey(apiKey);
-        if (landingKey) {
-            // Billing follows the model identity supplied by the client. Route
-            // aliasing below may add a provider prefix, which must not change
-            // the SaaS model row selected for balance deduction.
-            BillingModelRegistry.BillingModel billingModel = BillingModelRegistry.resolve(chatCompletionRequest.getModel());
-            if (billingModel == null) {
-                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-                ChatCompletionResult chatCompletionResult = LLMErrorConstants.errorResponse(chatCompletionRequest,
-                        LLMErrorConstants.INVALID_REQUEST_ERROR,
-                        "The requested model is not registered with a valid SaaS billing price.");
-                outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
-                return;
-            }
-            String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel());
-            if (cloudModel != null) {
-                chatCompletionRequest.setModel(cloudModel);
-            } else if (chatCompletionRequest.getModel() != null
-                    && !chatCompletionRequest.getModel().contains("/")) {
-                resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-                ChatCompletionResult chatCompletionResult = LLMErrorConstants.errorResponse(chatCompletionRequest,
-                        LLMErrorConstants.INVALID_REQUEST_ERROR,
-                        "This LinkMind API key requires a configured cloud model alias for the requested model.");
-                outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
-                return;
-            }
-            chatCompletionRequest.setBillingModelId(billingModel.getModelId());
-            chatCompletionRequest.setBillingModelName(billingModel.getModelName());
-            if (Boolean.TRUE.equals(chatCompletionRequest.getStream())) {
-                Map<String, Object> streamOptions = chatCompletionRequest.getStream_options();
-                if (streamOptions == null) {
-                    streamOptions = new HashMap<String, Object>();
-                    chatCompletionRequest.setStream_options(streamOptions);
-                }
-                streamOptions.put("include_usage", true);
-            }
-            // Stage 2 is user-owned SaaS access: the submitted LinkMind key,
-            // not the box's configured Landing key, is forwarded to cloud.
-            // Stage 3 deliberately sets a different selected key below.
-            chatCompletionRequest.setSelectedBackendApiKey(apiKey);
-            chatCompletionRequest.setUseCallerProvidedApiKey(true);
-        }
-
-        BringYourOwnKeyRouter.Decision byok = localKey == null
-                ? BringYourOwnKeyRouter.resolve(chatCompletionRequest.getModel(), apiKey)
-                : BringYourOwnKeyRouter.Decision.notApplicable();
-        if (byok.isDirect()) {
-            // A direct-provider model keeps the caller's original key for this
-            // request only. It is never written to lagi.yml or a key pool.
-            chatCompletionRequest.setSelectedBackendApiKey(apiKey);
-            chatCompletionRequest.setUseCallerProvidedApiKey(true);
-        } else if (localKey == null && !landingKey && !ApikeyUtil.validateModelApiKey(apiKey)) {
-            resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            ChatCompletionResult chatCompletionResult = LLMErrorConstants.errorResponse(chatCompletionRequest,
-                    LLMErrorConstants.UNAUTHORIZED_CODE, LLMErrorConstants.INVALID_API_KEY_MESSAGE);
-            outPrintChatCompletion(resp, chatCompletionRequest, chatCompletionResult);
-            ApikeyUtil.saveInvalidApiKey(apiKey);
-            return;
-        }
 
         MultimodalTraceUtil.logEvent("pre-model-routing-complete", chatCompletionRequest);
 
@@ -663,6 +599,20 @@ public class LlmApiServlet extends BaseServlet {
 //        System.out.println("ChatCompletionRequest json: " + json);
         objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         ChatCompletionRequest chatCompletionRequest = objectMapper.readValue(json, ChatCompletionRequest.class);
+        applyRequestContext(req, session, chatCompletionRequest, preference);
+        MultimodalTraceUtil.logRequest("api-received", chatCompletionRequest, null);
+        return chatCompletionRequest;
+    }
+
+    private void applyRequestContext(HttpServletRequest req, HttpSession session,
+                                     ChatCompletionRequest chatCompletionRequest) {
+        ModelPreferenceDto preference = JSONUtil.toBean((String) session.getAttribute("preference"), ModelPreferenceDto.class);
+        applyRequestContext(req, session, chatCompletionRequest, preference);
+    }
+
+    private void applyRequestContext(HttpServletRequest req, HttpSession session,
+                                     ChatCompletionRequest chatCompletionRequest,
+                                     ModelPreferenceDto preference) {
         // Servlet worker threads are reused across callers. Carry the stable
         // HTTP-session identity only when the caller did not provide its own
         // conversation ID, so the key pool can safely stay sticky.
@@ -683,8 +633,88 @@ public class LlmApiServlet extends BaseServlet {
         if (chatCompletionRequest.getUserApiKey() == null) {
             chatCompletionRequest.setUserApiKey(apikey);
         }
-        MultimodalTraceUtil.logRequest("api-received", chatCompletionRequest, null);
-        return chatCompletionRequest;
+    }
+
+    /**
+     * Applies the same caller-key routing to normal completions and /chat/go
+     * agent requests. Tool agents make internal LLM calls, so their outer
+     * request must be resolved before that context is propagated.
+     */
+    private boolean prepareRequestRouting(HttpServletResponse resp,
+                                          ChatCompletionRequest chatCompletionRequest) throws IOException {
+        String apiKey = chatCompletionRequest.getApiKey();
+        LocalBoxKey localKey = authenticateLocalKey(apiKey, resp, chatCompletionRequest);
+        if (LocalBoxKeyService.isLocalKey(apiKey) && localKey == null) {
+            return false;
+        }
+        if (localKey != null && !routeLocalKeyRequest(localKey, resp, chatCompletionRequest)) {
+            return false;
+        }
+
+        // A LinkMind SaaS key is authoritative even when a client keeps an
+        // unprefixed model name. Resolve it to the configured cloud alias
+        // (qwen-plus -> Alibaba/qwen-plus) before considering local BYOK.
+        boolean landingKey = localKey == null && ApikeyUtil.isLandingKey(apiKey);
+        if (landingKey) {
+            // Billing follows the model identity supplied by the client. Route
+            // aliasing below may add a provider prefix, which must not change
+            // the SaaS model row selected for balance deduction.
+            BillingModelRegistry.BillingModel billingModel = BillingModelRegistry.resolve(chatCompletionRequest.getModel());
+            if (billingModel == null) {
+                return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_BAD_REQUEST,
+                        LLMErrorConstants.INVALID_REQUEST_ERROR,
+                        "The requested model is not registered with a valid SaaS billing price.");
+            }
+            String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel());
+            if (cloudModel != null) {
+                chatCompletionRequest.setModel(cloudModel);
+            } else if (chatCompletionRequest.getModel() != null
+                    && !chatCompletionRequest.getModel().contains("/")) {
+                return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_BAD_REQUEST,
+                        LLMErrorConstants.INVALID_REQUEST_ERROR,
+                        "This LinkMind API key requires a configured cloud model alias for the requested model.");
+            }
+            chatCompletionRequest.setBillingModelId(billingModel.getModelId());
+            chatCompletionRequest.setBillingModelName(billingModel.getModelName());
+            if (Boolean.TRUE.equals(chatCompletionRequest.getStream())) {
+                Map<String, Object> streamOptions = chatCompletionRequest.getStream_options();
+                if (streamOptions == null) {
+                    streamOptions = new HashMap<String, Object>();
+                    chatCompletionRequest.setStream_options(streamOptions);
+                }
+                streamOptions.put("include_usage", true);
+            }
+            // Stage 2 is user-owned SaaS access: the submitted LinkMind key,
+            // not the box's configured Landing key, is forwarded to cloud.
+            // Stage 3 deliberately sets a different selected key below.
+            chatCompletionRequest.setSelectedBackendApiKey(apiKey);
+            chatCompletionRequest.setUseCallerProvidedApiKey(true);
+        }
+
+        BringYourOwnKeyRouter.Decision byok = localKey == null
+                ? BringYourOwnKeyRouter.resolve(chatCompletionRequest.getModel(), apiKey)
+                : BringYourOwnKeyRouter.Decision.notApplicable();
+        if (byok.isDirect()) {
+            // A direct-provider model keeps the caller's original key for this
+            // request only. It is never written to lagi.yml or a key pool.
+            chatCompletionRequest.setSelectedBackendApiKey(apiKey);
+            chatCompletionRequest.setUseCallerProvidedApiKey(true);
+            return true;
+        }
+        if (localKey == null && !landingKey && !ApikeyUtil.validateModelApiKey(apiKey)) {
+            ApikeyUtil.saveInvalidApiKey(apiKey);
+            return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_UNAUTHORIZED,
+                    LLMErrorConstants.UNAUTHORIZED_CODE, LLMErrorConstants.INVALID_API_KEY_MESSAGE);
+        }
+        return true;
+    }
+
+    private boolean writeRequestRoutingError(HttpServletResponse resp, ChatCompletionRequest request,
+                                             int status, int code, String message) throws IOException {
+        resp.setStatus(status);
+        ChatCompletionResult error = LLMErrorConstants.errorResponse(request, code, message);
+        outPrintChatCompletion(resp, request, error);
+        return false;
     }
 
     protected String resolveDefaultChatModel() {

@@ -777,11 +777,9 @@ async function generalOutput(paras, question, robootAnswerJq) {
             robootAnswerJq.html(tTextQuery("调用失败！"));
         }
     };
-    if (!paras.agentId) {
-        var authHeader = await buildChatCompletionsAuthHeader();
-        if (authHeader) {
-            ajaxOpts.headers = { Authorization: authHeader };
-        }
+    var authHeader = await buildChatCompletionsAuthHeader();
+    if (authHeader) {
+        ajaxOpts.headers = { Authorization: authHeader };
     }
     $.ajax(ajaxOpts);
 }
@@ -977,11 +975,9 @@ function streamOutput(paras, question, robootAnswerJq) {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
         };
-        if (!paras.agentId) {
-            var authH = await buildChatCompletionsAuthHeader();
-            if (authH) {
-                streamHeaders["Authorization"] = authH;
-            }
+        var authH = await buildChatCompletionsAuthHeader();
+        if (authH) {
+            streamHeaders["Authorization"] = authH;
         }
         const response = await fetch(url, {
             method: "POST",

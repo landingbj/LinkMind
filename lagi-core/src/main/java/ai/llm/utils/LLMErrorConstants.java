@@ -118,7 +118,7 @@ public class LLMErrorConstants {
 
     public static ChatCompletionResult errorResponse(ChatCompletionRequest chatCompletionRequest, int code, String message) {
         String model = chatCompletionRequest.getModel();
-        boolean stream = chatCompletionRequest.getStream();
+        boolean stream = Boolean.TRUE.equals(chatCompletionRequest.getStream());
         ExtraBody extraBody = chatCompletionRequest.getExtraBody();
         String mateUrl = extraBody != null ? extraBody.getMateUrl() : null;
         ChatCompletionResult result = new ChatCompletionResult();

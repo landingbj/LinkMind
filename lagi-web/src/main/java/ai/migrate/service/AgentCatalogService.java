@@ -8,11 +8,15 @@ import ai.migrate.pojo.ImportedAgentProfile;
 import ai.migrate.service.ImportedAgentStore;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class AgentCatalogService {
+    private static final Set<String> HIDDEN_AGENT_IDS = Collections.singleton("zhiPu");
+
     public AgentListResponse listAgents() {
         ImportedAgentStore.ensureExternalAgentsRegistered();
         Map<String, ImportedAgentProfile> importedProfiles = ImportedAgentStore.loadImportedProfilesByAgentId();
@@ -22,6 +26,9 @@ public class AgentCatalogService {
                 continue;
             }
             String agentId = agent.getAgentConfig().getName();
+            if (HIDDEN_AGENT_IDS.contains(agentId)) {
+                continue;
+            }
             ImportedAgentProfile profile = importedProfiles.get(agentId);
             AgentListItem item = new AgentListItem();
             item.setAgentId(agentId);

@@ -15,7 +15,8 @@ import java.util.Map;
 import java.util.Set;
 
 public class AgentCatalogService {
-    private static final Set<String> HIDDEN_AGENT_IDS = Collections.singleton("zhiPu");
+    private static final Set<String> HIDDEN_AGENT_IDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("zhiPu", "news", "travel", "sogou"));
 
     public AgentListResponse listAgents() {
         ImportedAgentStore.ensureExternalAgentsRegistered();

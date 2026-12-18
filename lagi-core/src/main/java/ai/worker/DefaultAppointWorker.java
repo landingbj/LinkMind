@@ -6,13 +6,10 @@ import ai.manager.AgentManager;
 import ai.migrate.service.ImportedAgentStore;
 import ai.openai.pojo.ChatCompletionRequest;
 import ai.openai.pojo.ChatCompletionResult;
-import ai.router.Route;
-import ai.router.Routers;
 import ai.router.utils.RouteGlobal;
 import ai.router.utils.RouterParser;
 import ai.utils.qa.ChatCompletionUtil;
 import cn.hutool.core.bean.BeanUtil;
-import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
@@ -26,14 +23,8 @@ public class DefaultAppointWorker extends RouteWorker {
 
     protected WorkerConfig workerConfig;
 
-    private final Route route;
-
-
-
     public DefaultAppointWorker(WorkerConfig workerConfig) {
         this.workerConfig = workerConfig;
-//        String routeName = RouterParser.getRuleName(workerConfig.getRoute());
-        this.route = Routers.getInstance().getRoute(workerConfig.getRoute());
         ImportedAgentStore.ensureExternalAgentsRegistered();
         List<String> agents = RouterParser.getParams(workerConfig.getRoute());
         if(agents.size() == 1 && RouteGlobal.WILDCARD_STRING.equals(agents.get(0))) {
@@ -68,28 +59,46 @@ public class DefaultAppointWorker extends RouteWorker {
     @Override
     public ChatCompletionResult call(ChatCompletionRequest data) {
         String agentId = (String)BeanUtil.getFieldValue(data, "agentId");
-        Agent<ChatCompletionRequest, ChatCompletionResult> trAgent = agentMap.get(agentId);
-        if(trAgent == null) {
-            ImportedAgentStore.ensureExternalAgentsRegistered();
-            trAgent = (Agent<ChatCompletionRequest, ChatCompletionResult>) AgentManager.getInstance().get(agentId);
-            if(trAgent != null && trAgent.getAgentConfig() != null) {
-                agentMap.put(agentId, trAgent);
-            }
+        Agent<ChatCompletionRequest, ChatCompletionResult> agent = resolveAgent(agentId);
+        if (agent == null) {
+            return null;
         }
-        if(trAgent != null) {
-            List<ChatCompletionResult> invoke = route.invokeAgent(data, Lists.newArrayList(trAgent)).getResult();
-            if(invoke != null && !invoke.isEmpty()) {
-                ChatCompletionResult communicate = invoke.get(0);
-                try {
-                    SkillMap skillMap = new SkillMap();
-                    skillMap.saveAgentScore(trAgent.getAgentConfig(), ChatCompletionUtil.getLastMessage(data), ChatCompletionUtil.getFirstAnswer(communicate));
-                } catch (Exception e) {
+        try {
+            // An appointed request already identifies exactly one agent. Calling
+            // it directly avoids treating the pass(%) route as infrastructure
+            // required for every agent invocation.
+            ChatCompletionResult result = agent.communicate(data);
+            if (result == null) {
+                return null;
+            }
+            try {
+                SkillMap skillMap = new SkillMap();
+                skillMap.saveAgentScore(agent.getAgentConfig(), ChatCompletionUtil.getLastMessage(data),
+                        ChatCompletionUtil.getFirstAnswer(result));
+            } catch (Exception ignored) {
+            }
+            return result;
+        } catch (Exception e) {
+            log.error("appointed agent {} work error", agentId, e);
+            return null;
+        }
+    }
 
-                }
-                return communicate;
-            }
+    @SuppressWarnings("unchecked")
+    private Agent<ChatCompletionRequest, ChatCompletionResult> resolveAgent(String agentId) {
+        if (agentId == null || agentId.trim().isEmpty()) {
+            return null;
         }
-        return null;
+        Agent<ChatCompletionRequest, ChatCompletionResult> agent = agentMap.get(agentId);
+        if (agent != null) {
+            return agent;
+        }
+        ImportedAgentStore.ensureExternalAgentsRegistered();
+        agent = (Agent<ChatCompletionRequest, ChatCompletionResult>) AgentManager.getInstance().get(agentId);
+        if (agent != null && agent.getAgentConfig() != null) {
+            agentMap.put(agentId, agent);
+        }
+        return agent;
     }
 
     @Override

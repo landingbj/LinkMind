@@ -819,9 +819,31 @@ function resolveAgentTitle(agent, agentId, staticNav) {
 }
 
 function normalizeAgentNavItems(agents) {
+    const canonicalAgentIds = {};
+    (agents || []).forEach(function (agent) {
+        if (!agent || !agent.agentId) {
+            return;
+        }
+        const agentId = String(agent.agentId);
+        canonicalAgentIds[agentId] = AGENT_ICON_ALIASES[agentId] || agentId;
+    });
+    const seenCanonicalIds = {};
     return (agents || [])
         .filter(function (agent) {
-            return agent && agent.agentId;
+            if (!agent || !agent.agentId) {
+                return false;
+            }
+            const agentId = String(agent.agentId);
+            const canonicalId = canonicalAgentIds[agentId];
+            // Keep an old identifier only when its newer equivalent is absent.
+            if (canonicalId !== agentId && Object.prototype.hasOwnProperty.call(canonicalAgentIds, canonicalId)) {
+                return false;
+            }
+            if (seenCanonicalIds[canonicalId]) {
+                return false;
+            }
+            seenCanonicalIds[canonicalId] = true;
+            return true;
         })
         .map(function (agent, index) {
             const agentId = String(agent.agentId);

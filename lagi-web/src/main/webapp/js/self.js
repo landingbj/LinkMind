@@ -102,6 +102,10 @@ function getCurrentIpAddressAndPort() {
 var voice_url = '';
 const tTextSelf = window.tText || ((s) => s);
 
+function getSelectedFunctionalModel(modelType) {
+    return $('.model-select:visible[name="' + modelType + '"]').val() || 'default';
+}
+
 // 播音功能的实现
 function txtTovoice(txt, emotion) {
     // 获取最后一个进行播放。
@@ -110,7 +114,7 @@ function txtTovoice(txt, emotion) {
     if (len > 0) {
         // 要发送的 JSON 数据
         const postData = {
-            "model": "default",
+            "model": getSelectedFunctionalModel('tts'),
             "emotion": emotion,
             "text": txt,
             "category": window.category
@@ -420,6 +424,7 @@ async function voiceToTxt(selectedFile) {
             type: 'audio/*'
         });
         formData.append('audioFile', audioDataPost, selectedFile.name);
+        formData.append('model', getSelectedFunctionalModel('asr'));
 
         const xhr = new XMLHttpRequest();
         xhr.open('POST', '/search/uploadVoice', false); // 使用false表示同步请求
@@ -463,7 +468,7 @@ function textToVoice(emotionSelect) {
         type: "POST",
         url: "audio/text2Voice",
         data: JSON.stringify({
-            "model": "default",
+            "model": getSelectedFunctionalModel('tts'),
             "emotion": emotion,
             "text": text,
             "category": window.category
@@ -508,6 +513,7 @@ function remoteSolve(blob) {
     const formData = new FormData();
     // 将MP3音频文件添加到FormData对象
     formData.append('audioFile', blob, 'audiofile.wav');
+    formData.append('model', getSelectedFunctionalModel('asr'));
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/search/uploadVoice', true);
     xhr.setRequestHeader('Access-Control-Allow-Origin', 'localhost');

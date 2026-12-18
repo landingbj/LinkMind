@@ -7,4 +7,5 @@ import lombok.Data;
 @Builder
 public class Asr4FlightData {
     private String resPath;
+    private String model;
 }

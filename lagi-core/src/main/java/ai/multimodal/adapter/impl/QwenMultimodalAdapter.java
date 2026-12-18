@@ -84,22 +84,24 @@ public class QwenMultimodalAdapter extends ModelService
             return ImageToTextResponse.error();
         }
         try {
-            JSONObject payload = new JSONObject();
-            payload.set("model", getModel());
-            JSONArray content = new JSONArray();
-            content.add(new JSONObject().set("type", "text").set("text", visionPrompt(param)));
-            content.add(new JSONObject().set("type", "image_url")
-                    .set("image_url", new JSONObject().set("url", toImageReference(param.getImageUrl()))));
-            payload.set("messages", new JSONArray().set(0,
-                    new JSONObject().set("role", "user").set("content", content)));
-
-            JSONObject response = postJson(visionEndpoint(), payload, false);
+            JSONObject response = postJson(visionEndpoint(), buildVisionPayload(
+                    getModel(), visionPrompt(param), toImageReference(param.getImageUrl())), false);
             String caption = extractVisionText(response);
             return StrUtil.isBlank(caption) ? ImageToTextResponse.error() : ImageToTextResponse.success(caption);
         } catch (Exception e) {
             log.warn("Qwen vision request failed: {}", e.getMessage());
             return ImageToTextResponse.error();
         }
+    }
+
+    static JSONObject buildVisionPayload(String model, String prompt, String imageReference) {
+        JSONArray content = new JSONArray();
+        content.add(new JSONObject().set("type", "text").set("text", prompt));
+        content.add(new JSONObject().set("type", "image_url")
+                .set("image_url", new JSONObject().set("url", imageReference)));
+        JSONArray messages = new JSONArray();
+        messages.add(new JSONObject().set("role", "user").set("content", content));
+        return new JSONObject().set("model", model).set("messages", messages);
     }
 
     @Override

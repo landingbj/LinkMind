@@ -79,7 +79,10 @@ public class WorkerApiServlet extends BaseServlet {
             while ((bytesRead = input.read(buffer)) != -1) {
                 output.write(buffer, 0, bytesRead);
             }
-            Asr4FlightData build = Asr4FlightData.builder().resPath(resPath).build();
+            Asr4FlightData build = Asr4FlightData.builder()
+                    .resPath(resPath)
+                    .model(request.getParameter("model"))
+                    .build();
             result = asr4FlightsWorker.call(build);
         } catch (IOException e) {
             result = new AsrResponse(1, "识别失败");

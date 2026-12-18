@@ -19,8 +19,9 @@ public class Asr4FlightsWorker extends Worker<Asr4FlightData, AsrResponse> {
     @Override
     public AsrResponse call(Asr4FlightData data) {
         AudioRequestParam audioRequestParam = new AudioRequestParam();
+        audioRequestParam.setModel(data.getModel());
         AsrResult result = audioService.asr(data.getResPath(), audioRequestParam);
-        if (result.getStatus() == LagiGlobal.ASR_STATUS_SUCCESS) {
+        if (result != null && result.getStatus() == LagiGlobal.ASR_STATUS_SUCCESS) {
             String text = result.getResult();
             text = FlightAudio.correctFlightNumber(text);
             if (text != null) {

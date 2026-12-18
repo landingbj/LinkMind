@@ -74,7 +74,7 @@ public enum IntentTypeEnum {
     public boolean matches(List<String> segments) {
         for (String segment : segments) {
             for (String pattern : patterns) {
-                if (Pattern.matches(pattern, segment)) {
+                if (Pattern.matches(pattern, normalizeSegment(segment))) {
                     return true;
                 }
             }
@@ -95,12 +95,23 @@ public enum IntentTypeEnum {
         }
         for (String segment : segments) {
             for (String pattern : patterns) {
-                if (Pattern.matches(pattern, segment)) {
+                if (Pattern.matches(pattern, normalizeSegment(segment))) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * The functional pages use quoted action names in their guidance. Treat
+     * those quotes as presentation, rather than making them part of the intent.
+     */
+    private static String normalizeSegment(String segment) {
+        if (segment == null) {
+            return "";
+        }
+        return segment.replaceAll("[\\\"\\u201c\\u201d\\u2018\\u2019\\u300c\\u300d]", "").trim();
     }
 
     public static int[] englishLengths(String s) {

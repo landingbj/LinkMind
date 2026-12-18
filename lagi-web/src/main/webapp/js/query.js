@@ -564,7 +564,7 @@ async function buildChatCompletionsAuthHeader() {
 }
 
 function getSelectedChatModel() {
-    return $('#model-select').val() || $('.model-select:visible').first().val() || $('.model-select').first().val();
+    return $('#model-select').val() || $('.model-select:visible[name="llm"]').val();
 }
 
 function applySelectedChatModel(paras) {

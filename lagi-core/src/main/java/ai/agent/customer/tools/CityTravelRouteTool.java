@@ -2,21 +2,13 @@ package ai.agent.customer.tools;
 
 import ai.agent.customer.pojo.ToolArg;
 import ai.agent.customer.pojo.ToolInfo;
-import ai.utils.ApiInvokeUtil;
-import com.google.gson.Gson;
-import com.google.gson.reflect.TypeToken;
 import lombok.Setter;
 
-import java.lang.reflect.Type;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 @Setter
 public class CityTravelRouteTool extends AbstractTool {
-
-    private static final String API_ADDRESS = "https://api.pearktrue.cn/api/citytravelroutes/";
 
     public CityTravelRouteTool() {
         init();
@@ -38,47 +30,32 @@ public class CityTravelRouteTool extends AbstractTool {
     }
 
     public String getCityTravelRoute(String from, String to) {
-        Map<String, String> queryParams = new HashMap<>();
-        queryParams.put("from", from);
-        queryParams.put("to", to);
-
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Content-Type", "application/json");
-
-        String response = ApiInvokeUtil.get(API_ADDRESS, queryParams, headers, 15, TimeUnit.SECONDS);
-
-        if (response == null) {
-            return "查询失败";
+        OpenMeteoSupport.City origin = OpenMeteoSupport.locate(from);
+        OpenMeteoSupport.City destination = OpenMeteoSupport.locate(to);
+        if (origin == null || destination == null) {
+            return "未找到出发地或目的地，请使用城市或地点全称";
         }
-
-        Gson gson = new Gson();
-        Type type = new TypeToken<Map<String, Object>>() {}.getType();
-        Map<String, Object> responseData = gson.fromJson(response, type);
-
-        if (responseData == null || responseData.get("code") == null) {
-            return "查询失败";
+        String url = "https://router.project-osrm.org/route/v1/driving/"
+                + origin.longitude + "," + origin.latitude + ";"
+                + destination.longitude + "," + destination.latitude + "?overview=false";
+        Map<String, Object> response = OpenMeteoSupport.getJson(url);
+        Object routesValue = response.get("routes");
+        if (!(routesValue instanceof java.util.List) || ((java.util.List<?>) routesValue).isEmpty()) {
+            return "没有找到可用驾车路线";
         }
-
-        Object codeObj = responseData.get("code");
-        if (codeObj instanceof Double && ((Double) codeObj).intValue() != 200) {
-            return "查询失败";
+        Object first = ((java.util.List<?>) routesValue).get(0);
+        if (!(first instanceof Map)) {
+            return "没有找到可用驾车路线";
         }
-
-        Map<String, Object> data = (Map<String, Object>) responseData.get("data");
-        if (data == null) {
-            return "没有找到相关路线信息";
+        Map<String, Object> route = (Map<String, Object>) first;
+        Double distance = OpenMeteoSupport.number(route.get("distance"));
+        Double duration = OpenMeteoSupport.number(route.get("duration"));
+        if (distance == null || duration == null) {
+            return "路线服务返回的数据不完整";
         }
-
-        String corese = (String) data.get("corese");
-        String distance = (String) data.get("distance");
-        String time = (String) data.get("time");
-        String fuelcosts = (String) data.get("fuelcosts");
-        String bridgetoll = (String) data.get("bridgetoll");
-        String totalcost = (String) data.get("totalcost");
-        String roadconditions = (String) data.get("roadconditions");
-
-        return String.format("路线: %s\n距离: %s\n耗时: %s\n油耗: %s\n过路费: %s\n总费用: %s\n路况: %s",
-                corese, distance, time, fuelcosts, bridgetoll, totalcost, roadconditions);
+        return String.format("驾车路线：%s 至 %s\n预计距离：%.1f 公里\n预计行程：%d 小时 %d 分钟\n说明：路线基于公开道路数据估算，实时拥堵和收费请以导航应用为准。",
+                origin.name, destination.name, distance / 1000D, (int) (duration / 3600D),
+                (int) ((duration % 3600D) / 60D));
     }
 
     @Override

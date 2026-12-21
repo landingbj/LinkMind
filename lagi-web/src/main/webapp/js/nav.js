@@ -860,7 +860,7 @@ function normalizeAgentNavItems(agents) {
                 source: agent.source || 'yaml',
                 icon1: icons.icon1,
                 icon2: icons.icon2,
-                templateIssues: agent.templateIssues || (staticNav && staticNav.templateIssues) || ('继续和 ' + title + ' 对话')
+                templateIssues: agent.templateIssues || (staticNav && staticNav.templateIssues) || '请输入你的需求，我会为你提供帮助。'
             };
         });
 }

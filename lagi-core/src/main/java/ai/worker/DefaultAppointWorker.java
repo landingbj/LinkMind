@@ -1,6 +1,7 @@
 package ai.worker;
 
 import ai.agent.Agent;
+import ai.agent.FunctionalAgentFallbacks;
 import ai.config.pojo.WorkerConfig;
 import ai.manager.AgentManager;
 import ai.migrate.service.ImportedAgentStore;
@@ -33,7 +34,8 @@ public class DefaultAppointWorker extends RouteWorker {
                 if(agent.getAgentConfig() !=null) {
                     try {
                         String appId = agent.getAgentConfig().getName();
-                        agentMap.put(appId, (Agent<ChatCompletionRequest, ChatCompletionResult>) agent);
+                        agentMap.put(appId, FunctionalAgentFallbacks.resolve(
+                                (Agent<ChatCompletionRequest, ChatCompletionResult>) agent));
                     } catch (Exception ignored) {
                     }
                 }
@@ -44,7 +46,7 @@ public class DefaultAppointWorker extends RouteWorker {
                 Agent<ChatCompletionRequest, ChatCompletionResult> agent =
                         (Agent<ChatCompletionRequest, ChatCompletionResult>) AgentManager.getInstance().get(agentId);
                 if(agent != null) {
-                    agentMap.put(agent.getAgentConfig().getName(), agent);
+                    agentMap.put(agent.getAgentConfig().getName(), FunctionalAgentFallbacks.resolve(agent));
                 }
             }
         }
@@ -96,6 +98,7 @@ public class DefaultAppointWorker extends RouteWorker {
         ImportedAgentStore.ensureExternalAgentsRegistered();
         agent = (Agent<ChatCompletionRequest, ChatCompletionResult>) AgentManager.getInstance().get(agentId);
         if (agent != null && agent.getAgentConfig() != null) {
+            agent = FunctionalAgentFallbacks.resolve(agent);
             agentMap.put(agentId, agent);
         }
         return agent;

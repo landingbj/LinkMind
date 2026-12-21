@@ -95,7 +95,7 @@ public class AgentImportService {
         item.setDescription(profile.getDescription());
         item.setSource("import");
         item.setImported(true);
-        item.setTemplateIssues("继续和 " + displayName + " 对话");
+        item.setTemplateIssues("请描述你想继续讨论的内容，我会结合已导入的对话继续协助。");
         return item;
     }
 

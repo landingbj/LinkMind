@@ -71,6 +71,14 @@ public class McpAgent extends Agent<ChatCompletionRequest, ChatCompletionResult>
     public ChatCompletionResult communicate(ChatCompletionRequest data) {
         EnhanceChatCompletionRequest chatCompletionRequest = new EnhanceChatCompletionRequest();
         BeanUtil.copyProperties(data, chatCompletionRequest);
+        chatCompletionRequest.setApiKey(data.getApiKey());
+        chatCompletionRequest.setUserApiKey(data.getUserApiKey());
+        chatCompletionRequest.setSelectedBackendApiKey(data.getSelectedBackendApiKey());
+        chatCompletionRequest.setUseCallerProvidedApiKey(data.getUseCallerProvidedApiKey());
+        chatCompletionRequest.setKeyPoolSessionId(data.getKeyPoolSessionId());
+        chatCompletionRequest.setAccountUserId(data.getAccountUserId());
+        chatCompletionRequest.setAccountLocalKeyId(data.getAccountLocalKeyId());
+        chatCompletionRequest.setRouteSource(data.getRouteSource());
         chatCompletionRequest.setStream(false);
         List<SyncMcpClient> mcpClients = this.mcpNames.stream().map(name -> McpManager.getInstance().getNewMcpClient(name))
                 .filter(Objects::nonNull)

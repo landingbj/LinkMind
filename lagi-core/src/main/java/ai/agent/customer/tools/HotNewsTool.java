@@ -1,7 +1,6 @@
 package ai.agent.customer.tools;
 
 import ai.agent.customer.pojo.ToolInfo;
-import ai.utils.ApiInvokeUtil;
 import cn.hutool.core.util.StrUtil;
 import com.google.common.collect.Lists;
 import com.google.common.reflect.TypeToken;
@@ -9,15 +8,11 @@ import com.google.gson.Gson;
 import lombok.Setter;
 
 import java.lang.reflect.Type;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 @Setter
 public class HotNewsTool extends AbstractTool {
-
-    private static final String API_ADDRESS = "https://v.api.aa1.cn/api/topbaidu/";
 
     public HotNewsTool() {
         init();
@@ -32,48 +27,40 @@ public class HotNewsTool extends AbstractTool {
         register(this);
     }
 
-    private String removeScriptTags(String html) {
-        if (html == null) {
-            return "";
-        }
-        return html.replaceAll("(?i)<script[^>]*>(.|\n)*?</script>", "");
-    }
-
     public String getHotNews() {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Content-Type", "application/json");
-
-        String response = ApiInvokeUtil.get(API_ADDRESS, null, headers, 15, TimeUnit.SECONDS);
-        if (response == null) {
-            return "查询失败";
+        String response = ai.utils.ApiInvokeUtil.get("https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc", null,
+                java.util.Collections.singletonMap("User-Agent", "Mozilla/5.0"), 20,
+                java.util.concurrent.TimeUnit.SECONDS);
+        if (response == null || response.trim().isEmpty()) {
+            return "热点新闻服务暂不可用";
         }
-
-        String cleanResponse = removeScriptTags(response);
-
-        Gson gson = new Gson();
-        Type type = new TypeToken<Map<String, Object>>() {}.getType();
-        Map<String, Object> map = gson.fromJson(cleanResponse, type);
-
-        if (map == null || map.get("code") == null) {
-            return "查询失败";
+        Type type = new TypeToken<Map<String, Object>>() { }.getType();
+        Map<String, Object> root = new Gson().fromJson(response, type);
+        Object dataValue = root == null ? null : root.get("data");
+        if (!(dataValue instanceof List)) {
+            return "热点新闻服务返回的数据不完整";
         }
-
-        Object codeObj = map.get("code");
-        if (codeObj instanceof Double && ((Double) codeObj).intValue() != 200) {
-            return "查询失败";
-        }
-
         StringBuilder news = new StringBuilder();
-        if (map.containsKey("newslist")) {
-            List<Map<String, Object>> newsList = (List<Map<String, Object>>) map.get("newslist");
-            for (Map<String, Object> newsItem : newsList) {
-                String digest = (String) newsItem.get("digest");
-                Double hotnum = (Double) newsItem.get("hotnum");
-                news.append(StrUtil.format("摘要: {}, 热度: {}\n", digest, hotnum));
+        int count = 0;
+        for (Object value : (List<?>) dataValue) {
+            if (!(value instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> item = (Map<?, ?>) value;
+            Object titleValue = item.get("Title");
+            String title = titleValue == null ? "" : titleValue.toString().trim();
+            if (title.trim().isEmpty()) {
+                continue;
+            }
+            Object hotValue = item.get("HotValue");
+            String hot = hotValue == null ? "" : hotValue.toString();
+            news.append(StrUtil.format("{}. {}{}\n", ++count, title,
+                    hot.isEmpty() ? "" : "（热度 " + hot + "）"));
+            if (count >= 8) {
+                break;
             }
         }
-
-        return news.length() > 0 ? news.toString() : "暂无热点新闻";
+        return count > 0 ? news.toString() : "暂无热点新闻";
     }
 
     @Override

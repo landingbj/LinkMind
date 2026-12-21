@@ -2,20 +2,18 @@ package ai.agent.customer.tools;
 
 import ai.agent.customer.pojo.ToolArg;
 import ai.agent.customer.pojo.ToolInfo;
-import ai.utils.ApiInvokeUtil;
-import cn.hutool.core.util.StrUtil;
 import com.google.common.collect.Lists;
-import com.google.common.reflect.TypeToken;
 import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 
 import java.lang.reflect.Type;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 public class BaiduSearchPicturesTool extends AbstractTool {
-
-    private static final String API_ADDRESS = "https://zj.v.api.aa1.cn/api/so-baidu-img/?page=1";
 
     public BaiduSearchPicturesTool() {
         init();
@@ -29,19 +27,37 @@ public class BaiduSearchPicturesTool extends AbstractTool {
         register(this);
     }
 
-    private String search(String msg) {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Content-Type", "application/json");
-        String post = ApiInvokeUtil.post(API_ADDRESS+"&msg="+msg, headers, "", 15, TimeUnit.SECONDS);
-        Gson gson = new Gson();
-        Type type = new TypeToken<Map<String, Object>>(){}.getType();
-        Map<String, Object> map = gson.fromJson(post, type);
-        if (map == null) {
-            return "查询失败";
+    static String searchBingPictures(String msg) {
+        String url = "https://cn.bing.com/images/search?q=" + OpenMeteoSupport.encode(msg);
+        String html = ai.utils.ApiInvokeUtil.get(url, null,
+                java.util.Collections.singletonMap("User-Agent", "Mozilla/5.0"), 20,
+                java.util.concurrent.TimeUnit.SECONDS);
+        if (html == null || html.trim().isEmpty()) {
+            return "图片检索服务暂不可用";
         }
-        Object data  = (Object)map.get("data");
-//        Map<String, Object> data = gson.fromJson(dataStr, type);
-        return StrUtil.format("{\"相关内容\": \"{}\"}",data);
+        Document document = Jsoup.parse(html);
+        Element image = document.selectFirst(".iusc");
+        if (image == null || image.attr("m").trim().isEmpty()) {
+            return "没有找到相关图片";
+        }
+        try {
+            Type type = new TypeToken<Map<String, Object>>() { }.getType();
+            Map<String, Object> metadata = new Gson().fromJson(image.attr("m"), type);
+            String imageUrl = metadata == null ? null : String.valueOf(metadata.get("murl"));
+            if (imageUrl == null || imageUrl.trim().isEmpty() || "null".equals(imageUrl)) {
+                return "没有找到相关图片";
+            }
+            Map<String, String> result = new LinkedHashMap<>();
+            result.put("图片介绍", metadata.get("t") == null ? msg : String.valueOf(metadata.get("t")));
+            result.put("图片地址", imageUrl);
+            return new Gson().toJson(result);
+        } catch (Exception ignored) {
+            return "图片检索结果解析失败";
+        }
+    }
+
+    private String search(String msg) {
+        return searchBingPictures(msg);
     }
 
 

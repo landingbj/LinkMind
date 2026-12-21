@@ -2,7 +2,6 @@ package ai.agent.customer.tools;
 
 import ai.agent.customer.pojo.ToolArg;
 import ai.agent.customer.pojo.ToolInfo;
-import ai.utils.ApiInvokeUtil;
 import cn.hutool.core.util.StrUtil;
 import com.google.common.collect.Lists;
 import com.google.common.reflect.TypeToken;
@@ -10,15 +9,12 @@ import com.google.gson.Gson;
 import lombok.Setter;
 
 import java.lang.reflect.Type;
-import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 
 @Setter
 public class WeatherSearchTool extends AbstractTool {
 
-    private static final String API_ADDRESS = "https://api.istero.com/resource/weather/query";
     private String token = "";
 
     public WeatherSearchTool() {
@@ -39,21 +35,39 @@ public class WeatherSearchTool extends AbstractTool {
     }
 
     private String search(String city) {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Content-Type", "application/json");
-        headers.put("Authorization", token);
-        String post = ApiInvokeUtil.post(API_ADDRESS, headers, "{\"city\":\"" + city + "\"}", 15, TimeUnit.SECONDS);
-        Gson gson = new Gson();
-        Type type = new TypeToken<Map<String, Object>>(){}.getType();
-        Map<String, Object> map = gson.fromJson(post, type);
-        if (map == null) {
+        OpenMeteoSupport.City location = OpenMeteoSupport.locate(city);
+        if (location == null) {
+            return "未找到" + city + "的地理位置";
+        }
+        String url = "https://api.open-meteo.com/v1/forecast?latitude=" + location.latitude
+                + "&longitude=" + location.longitude
+                + "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+                + "&timezone=Asia%2FShanghai";
+        Map<String, Object> map = OpenMeteoSupport.getJson(url);
+        Object currentValue = map.get("current");
+        if (!(currentValue instanceof Map)) {
             return "查询天气信息失败";
         }
-        if(((Double)map.get("code")).intValue() != 200) {
-            return "查询天气信息失败";
-        }
-        Map<String, Object> data = (Map<String, Object>)map.get("data");
-        return StrUtil.format("{province}-{city} 天气:{weather} 温度:{temperature}, 湿度:{humidity}, 风力:{windpower}, 风向：{winddirection}， 更新时间{update_time}", data );
+        Map<String, Object> current = (Map<String, Object>) currentValue;
+        Double weatherCode = OpenMeteoSupport.number(current.get("weather_code"));
+        return StrUtil.format("{} 当前天气:{}，温度:{}°C，湿度:{}%，风速:{}km/h，观测时间:{}",
+                location.name, weatherDescription(weatherCode), current.get("temperature_2m"),
+                current.get("relative_humidity_2m"), current.get("wind_speed_10m"), current.get("time"));
+    }
+
+    private String weatherDescription(Double code) {
+        if (code == null) return "未知";
+        int value = code.intValue();
+        if (value == 0) return "晴";
+        if (value <= 2) return "少云";
+        if (value == 3) return "阴";
+        if (value <= 48) return "雾";
+        if (value <= 57) return "毛毛雨";
+        if (value <= 67) return "降雨";
+        if (value <= 77) return "降雪";
+        if (value <= 82) return "阵雨";
+        if (value <= 86) return "阵雪";
+        return "雷暴";
     }
 
 

@@ -35,7 +35,7 @@ public class CityTravelRouteTool extends AbstractTool {
         if (origin == null || destination == null) {
             return "未找到出发地或目的地，请使用城市或地点全称";
         }
-        String url = "https://router.project-osrm.org/route/v1/driving/"
+        String url = "http://router.project-osrm.org/route/v1/driving/"
                 + origin.longitude + "," + origin.latitude + ";"
                 + destination.longitude + "," + destination.latitude + "?overview=false";
         Map<String, Object> response = OpenMeteoSupport.getJson(url);

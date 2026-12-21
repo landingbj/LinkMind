@@ -30,7 +30,7 @@ public class StockQuoteTool extends AbstractTool {
             return "股票代码格式应为六位数字，例如 600519";
         }
         String marketCode = (code.startsWith("6") || code.startsWith("5")) ? "sh" + code : "sz" + code;
-        String response = ApiInvokeUtil.get("https://qt.gtimg.cn/q=" + marketCode, null,
+        String response = ApiInvokeUtil.get("http://qt.gtimg.cn/q=" + marketCode, null,
                 Collections.singletonMap("User-Agent", "Mozilla/5.0"), 15, TimeUnit.SECONDS);
         if (response == null || !response.contains("~")) {
             return "股票行情服务暂不可用";

@@ -14,7 +14,10 @@ import java.util.concurrent.TimeUnit;
 final class OpenMeteoSupport {
     private static final Gson GSON = new Gson();
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() { }.getType();
-    private static final String GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search";
+    // The production Tomcat still supports legacy JVMs that cannot negotiate
+    // TLS with these public, keyless data services. These endpoints expose no
+    // credentials and are deliberately limited to location lookups.
+    private static final String GEOCODING_URL = "http://geocoding-api.open-meteo.com/v1/search";
 
     private OpenMeteoSupport() {
     }
@@ -49,7 +52,7 @@ final class OpenMeteoSupport {
 
     /** Photon covers named landmarks that the city-oriented weather geocoder does not index. */
     private static City locateWithPhoton(String place) {
-        String url = "https://photon.komoot.io/api/?q=" + encode(place.trim()) + "&limit=1";
+        String url = "http://photon.komoot.io/api/?q=" + encode(place.trim()) + "&limit=1";
         String response = ApiInvokeUtil.get(url, null,
                 Collections.singletonMap("User-Agent", "Mozilla/5.0"), 15, TimeUnit.SECONDS);
         if (response == null) {

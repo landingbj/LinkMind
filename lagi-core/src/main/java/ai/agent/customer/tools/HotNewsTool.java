@@ -28,7 +28,7 @@ public class HotNewsTool extends AbstractTool {
     }
 
     public String getHotNews() {
-        String response = ai.utils.ApiInvokeUtil.get("https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc", null,
+        String response = ai.utils.ApiInvokeUtil.get("http://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc", null,
                 java.util.Collections.singletonMap("User-Agent", "Mozilla/5.0"), 20,
                 java.util.concurrent.TimeUnit.SECONDS);
         if (response == null || response.trim().isEmpty()) {

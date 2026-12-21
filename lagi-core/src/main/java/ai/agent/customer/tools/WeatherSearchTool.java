@@ -39,7 +39,7 @@ public class WeatherSearchTool extends AbstractTool {
         if (location == null) {
             return "未找到" + city + "的地理位置";
         }
-        String url = "https://api.open-meteo.com/v1/forecast?latitude=" + location.latitude
+        String url = "http://api.open-meteo.com/v1/forecast?latitude=" + location.latitude
                 + "&longitude=" + location.longitude
                 + "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
                 + "&timezone=Asia%2FShanghai";

@@ -30,12 +30,14 @@ public class ExchangeRateTool extends AbstractTool {
         if (from.equals(to)) {
             return "1 " + from + " = 1 " + to;
         }
-        Map<String, Object> root = OpenMeteoSupport.getJson("https://open.er-api.com/v6/latest/" + from);
-        Object ratesValue = root.get("rates");
-        if (!(ratesValue instanceof Map)) {
+        Map<String, Object> root = OpenMeteoSupport.getJson(
+                "http://www.floatrates.com/daily/" + from.toLowerCase(Locale.ROOT) + ".json");
+        Object targetValue = root.get(to.toLowerCase(Locale.ROOT));
+        if (!(targetValue instanceof Map)) {
             return "汇率服务暂不可用";
         }
-        Double rate = OpenMeteoSupport.number(((Map<?, ?>) ratesValue).get(to));
+        Map<?, ?> target = (Map<?, ?>) targetValue;
+        Double rate = OpenMeteoSupport.number(target.get("rate"));
         if (rate == null) {
             return "暂不支持 " + to + " 的汇率查询";
         }
@@ -45,7 +47,7 @@ public class ExchangeRateTool extends AbstractTool {
         if (amount != null) {
             result.append(String.format(Locale.ROOT, "；%.2f %s 约等于 %.2f %s", amount, from, amount * rate, to));
         }
-        Object updated = root.get("time_last_update_utc");
+        Object updated = target.get("date");
         if (updated != null) {
             result.append("；数据更新时间：").append(updated);
         }

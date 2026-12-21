@@ -1,5 +1,7 @@
 package ai.servlet.api;
 
+import ai.agent.Agent;
+import ai.agent.FunctionalAgentFallbacks;
 import ai.common.ModelService;
 import ai.common.exception.RRException;
 import ai.common.pojo.Configuration;
@@ -7,6 +9,7 @@ import ai.common.pojo.IndexSearchData;
 import ai.common.pojo.Medusa;
 import ai.config.ContextLoader;
 import ai.config.pojo.LocalKeyConfig;
+import ai.config.pojo.AgentConfig;
 import ai.config.pojo.RAGFunction;
 import ai.dto.ModelPreferenceDto;
 import ai.embedding.EmbeddingFactory;
@@ -25,6 +28,7 @@ import ai.llm.utils.CompletionUtil;
 import ai.llm.utils.LLMErrorConstants;
 import ai.llm.utils.ThinkTagContentFilter;
 import ai.manager.LlmManager;
+import ai.manager.AgentManager;
 import ai.medusa.MedusaMonitor;
 import ai.medusa.MedusaService;
 import ai.medusa.pojo.CacheItem;
@@ -195,7 +199,10 @@ public class LlmApiServlet extends BaseServlet {
         if (!prepareRequestRouting(resp, lLmRequest)) {
             return;
         }
-        ChatCompletionResult work = defaultWorker.work(lLmRequest.getWorker(), lLmRequest);
+        ChatCompletionResult work = invokeDeterministicToolAgent(lLmRequest);
+        if (work == null) {
+            work = defaultWorker.work(lLmRequest.getWorker(), lLmRequest);
+        }
         if (work == null || work.getChoices() == null || work.getChoices().isEmpty()) {
             ChatCompletionResult error = LLMErrorConstants.errorResponse(lLmRequest,
                     LLMErrorConstants.NO_AVAILABLE_MODEL, "{\"error\":\"agent backend is not available.\"}");
@@ -212,6 +219,49 @@ public class LlmApiServlet extends BaseServlet {
         }
         String firstAnswer = ChatCompletionUtil.getFirstAnswer(work);
         convert2streamAndOutput(firstAnswer, resp, work);
+    }
+
+    /**
+     * Public-data agents have a fixed tool and do not need an LLM to select or
+     * rewrite the tool result. Resolve them here so an unavailable appointed
+     * worker, MCP backend, or default chat model cannot turn a valid tool
+     * request into a 608 error.
+     */
+    private ChatCompletionResult invokeDeterministicToolAgent(LLmRequest request) {
+        String agentId = request.getAgentId();
+        if (!FunctionalAgentFallbacks.isDeterministicToolAgent(agentId)) {
+            return null;
+        }
+        AgentConfig config = findAgentConfig(agentId);
+        if (config == null) {
+            Agent<?, ?> configured = AgentManager.getInstance().get(agentId);
+            config = configured == null ? null : configured.getAgentConfig();
+        }
+        if (config == null) {
+            logger.warn("Configured functional agent {} was not found", agentId);
+            return null;
+        }
+        try {
+            Agent<ChatCompletionRequest, ChatCompletionResult> agent = FunctionalAgentFallbacks.resolve(config);
+            return agent == null ? null : agent.communicate(request);
+        } catch (Exception e) {
+            logger.error("Functional agent {} failed", agentId, e);
+            return null;
+        }
+    }
+
+    private AgentConfig findAgentConfig(String agentId) {
+        if (ContextLoader.configuration == null
+                || ContextLoader.configuration.getAgents() == null
+                || ContextLoader.configuration.getAgents().getAgents() == null) {
+            return null;
+        }
+        for (AgentConfig config : ContextLoader.configuration.getAgents().getAgents()) {
+            if (config != null && agentId.equals(config.getName())) {
+                return config;
+            }
+        }
+        return null;
     }
 
 

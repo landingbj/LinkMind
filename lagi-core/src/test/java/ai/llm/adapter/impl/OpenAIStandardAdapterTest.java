@@ -24,7 +24,7 @@ class OpenAIStandardAdapterTest {
     @Test
     void retriesOnceWhenFirstStreamContainsOnlyEmptyDeltas() throws Exception {
         AtomicInteger requests = new AtomicInteger();
-        HttpServer server = createServer(requests, false);
+        HttpServer server = createServer(requests, false, false);
         server.start();
 
         try {
@@ -48,7 +48,7 @@ class OpenAIStandardAdapterTest {
     @Test
     void returnsAnErrorChunkAfterSecondEmptyStream() throws Exception {
         AtomicInteger requests = new AtomicInteger();
-        HttpServer server = createServer(requests, true);
+        HttpServer server = createServer(requests, true, false);
         server.start();
 
         try {
@@ -67,14 +67,38 @@ class OpenAIStandardAdapterTest {
         }
     }
 
-    private HttpServer createServer(AtomicInteger requests, boolean alwaysEmpty) throws Exception {
+    @Test
+    void retriesOnceWhenFirstStreamContainsOnlyReasoning() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = createServer(requests, false, true);
+        server.start();
+
+        try {
+            List<ChatCompletionResult> results = adapter(server).streamCompletions(streamRequest())
+                    .timeout(5, TimeUnit.SECONDS)
+                    .toList()
+                    .blockingGet();
+
+            assertEquals(2, requests.get());
+            assertTrue(results.stream().noneMatch(result -> "reasoning-only-attempt".equals(result.getId())));
+            assertTrue(results.stream().anyMatch(result -> result.getChoices() != null
+                    && !result.getChoices().isEmpty()
+                    && result.getChoices().get(0).getDelta() != null
+                    && "图片中的模型支持图文理解。".equals(result.getChoices().get(0).getDelta().getContent())));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private HttpServer createServer(AtomicInteger requests, boolean alwaysEmpty, boolean reasoningOnly) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
             exchange.getRequestBody().close();
             int attempt = requests.incrementAndGet();
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
-            String body = !alwaysEmpty && attempt == 2 ? successfulStream() : emptyStream();
+            String body = !alwaysEmpty && attempt == 2 ? successfulStream()
+                    : reasoningOnly ? reasoningOnlyStream() : emptyStream();
             try (OutputStream output = exchange.getResponseBody()) {
                 output.write(body.getBytes(StandardCharsets.UTF_8));
                 output.flush();
@@ -104,6 +128,12 @@ class OpenAIStandardAdapterTest {
     private String emptyStream() {
         return "data: {\"id\":\"empty-attempt\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"\"},\"finish_reason\":null}]}\n\n"
                 + "data: {\"id\":\"empty-attempt\",\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":0,\"total_tokens\":8}}\n\n"
+                + "data: [DONE]\n\n";
+    }
+
+    private String reasoningOnlyStream() {
+        return "data: {\"id\":\"reasoning-only-attempt\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"我们需要\"},\"finish_reason\":null}]}\n\n"
+                + "data: {\"id\":\"reasoning-only-attempt\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
                 + "data: [DONE]\n\n";
     }
 

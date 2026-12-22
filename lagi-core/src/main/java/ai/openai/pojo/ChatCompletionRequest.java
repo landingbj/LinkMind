@@ -123,11 +123,17 @@ public class ChatCompletionRequest {
         return false;
     }
 
-    /** Preserve transient account metadata when a request is copied internally. */
+    /**
+     * Preserve server-side request metadata when a request is copied internally.
+     * These values are intentionally excluded from JSON, so reflection based
+     * copies do not reliably carry them to subclass requests.
+     */
     public void copyAccountAttributionTo(ChatCompletionRequest target) {
         if (target == null) {
             return;
         }
+        target.setApiKey(apiKey);
+        target.setUserApiKey(userApiKey);
         target.setAccountUserId(accountUserId);
         target.setAccountLocalKeyId(accountLocalKeyId);
         target.setRouteSource(routeSource);

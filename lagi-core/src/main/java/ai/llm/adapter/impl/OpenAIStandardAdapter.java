@@ -136,8 +136,10 @@ public class OpenAIStandardAdapter extends ModelService implements ILlmAdapter {
 
     /**
      * Some OpenAI-compatible upstreams end a successful SSE request with only
-     * empty deltas and usage. Delay forwarding until a real model output is
-     * seen, so that a completely empty attempt can be safely retried.
+     * empty deltas, reasoning text, and usage. A reasoning-only stream is not
+     * a usable chat completion, so delay forwarding until the model provides
+     * visible content or a tool call; this allows one safe retry when an
+     * upstream stops during its reasoning prelude.
      */
     private Observable<ChatCompletionResult> bufferUntilMeaningfulOutput(Observable<ChatCompletionResult> source,
                                                                           ChatCompletionRequest request) {
@@ -153,7 +155,7 @@ public class OpenAIStandardAdapter extends ModelService implements ILlmAdapter {
                 }
 
                 buffered.add(chunk);
-                if (!hasMeaningfulOutput(chunk)) {
+                if (!hasDeliverableOutput(chunk)) {
                     return;
                 }
 
@@ -175,7 +177,7 @@ public class OpenAIStandardAdapter extends ModelService implements ILlmAdapter {
         });
     }
 
-    private boolean hasMeaningfulOutput(ChatCompletionResult result) {
+    private boolean hasDeliverableOutput(ChatCompletionResult result) {
         if (result == null || result.getChoices() == null) {
             return false;
         }
@@ -183,16 +185,15 @@ public class OpenAIStandardAdapter extends ModelService implements ILlmAdapter {
             if (choice == null) {
                 continue;
             }
-            if (hasMeaningfulMessage(choice.getDelta()) || hasMeaningfulMessage(choice.getMessage())) {
+            if (hasDeliverableMessage(choice.getDelta()) || hasDeliverableMessage(choice.getMessage())) {
                 return true;
             }
         }
         return false;
     }
 
-    private boolean hasMeaningfulMessage(ChatMessage message) {
+    private boolean hasDeliverableMessage(ChatMessage message) {
         return message != null && (StrUtil.isNotBlank(message.getContent())
-                || StrUtil.isNotBlank(message.getReasoning_content())
                 || (message.getTool_calls() != null && !message.getTool_calls().isEmpty()));
     }
 

@@ -38,6 +38,9 @@ import ai.openai.pojo.*;
 import ai.openai.utils.MultimodalTraceUtil;
 import ai.router.pojo.LLmRequest;
 import ai.servlet.BaseServlet;
+import ai.sevice.CookieService;
+import ai.servlet.dto.LoginRequest;
+import ai.servlet.dto.LoginResponse;
 import ai.utils.AiGlobal;
 import ai.utils.ApikeyUtil;
 import ai.utils.ClientIpAddressUtil;
@@ -59,12 +62,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.servlet.ServletException;
+import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 
@@ -85,7 +90,11 @@ public class LlmApiServlet extends BaseServlet {
     private final DefaultWorker defaultWorker = new DefaultWorker();
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final LocalBoxKeyService localBoxKeyService = new LocalBoxKeyService();
+    private final CookieService cookieService = new CookieService();
+    private final ai.migrate.service.UserService userService = new ai.migrate.service.UserService();
     private static MedusaMonitor medusaMonitor;
+    private static final long AUTH_CACHE_TTL_MILLIS = 5 * 60 * 1000L;
+    private static final Map<String, AuthenticatedUser> AUTH_CACHE = new ConcurrentHashMap<String, AuthenticatedUser>();
 
     static {
         if (MEDUSA_CONFIG.getEnable()) {
@@ -682,6 +691,52 @@ public class LlmApiServlet extends BaseServlet {
         chatCompletionRequest.setApiKey(apikey);
         if (chatCompletionRequest.getUserApiKey() == null) {
             chatCompletionRequest.setUserApiKey(apikey);
+        }
+        String accountUserId = loggedInUserId(req);
+        if (StrUtil.isNotBlank(accountUserId)) {
+            chatCompletionRequest.setAccountUserId(accountUserId);
+        }
+    }
+
+    private String loggedInUserId(HttpServletRequest req) {
+        Cookie[] cookies = req.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+        for (Cookie cookie : cookies) {
+            if ("lagi-auth".equals(cookie.getName()) && StrUtil.isNotBlank(cookie.getValue())) {
+                try {
+                    String cookieValue = cookie.getValue();
+                    AuthenticatedUser cached = AUTH_CACHE.get(cookieValue);
+                    if (cached != null && cached.expiresAt > System.currentTimeMillis()) {
+                        return cached.userId;
+                    }
+                    LoginRequest credentials = cookieService.decodeUser(cookieValue);
+                    LoginResponse login = userService.login(credentials);
+                    if (login != null && "success".equalsIgnoreCase(login.getStatus())
+                            && login.getData() != null && StrUtil.isNotBlank(login.getData().getUserId())) {
+                        String userId = login.getData().getUserId().trim();
+                        if (userId.length() <= 128) {
+                            AUTH_CACHE.put(cookieValue, new AuthenticatedUser(userId));
+                            return userId;
+                        }
+                    }
+                } catch (Exception e) {
+                    logger.debug("unable to resolve logged-in token statistics account", e);
+                }
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static final class AuthenticatedUser {
+        private final String userId;
+        private final long expiresAt;
+
+        private AuthenticatedUser(String userId) {
+            this.userId = userId;
+            this.expiresAt = System.currentTimeMillis() + AUTH_CACHE_TTL_MILLIS;
         }
     }
 

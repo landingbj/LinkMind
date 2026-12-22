@@ -16,7 +16,8 @@ public class TokenUsageQueue {
         return INSTANCE;
     }
 
-    public boolean enqueue(String apiKey, int modelId, String modelName, String billingMode, Usage usage) {
+    public boolean enqueue(String apiKey, int modelId, String modelName, String billingMode, Usage usage,
+                           long occurredAtEpochSeconds) {
         if (usage == null) {
             return false;
         }
@@ -27,7 +28,8 @@ public class TokenUsageQueue {
             return false;
         }
         // offer is non-blocking; it returns immediately.
-        return queue.offer(new TokenUsageRecord(apiKey, modelId, modelName.trim(), billingMode, usage));
+        return queue.offer(new TokenUsageRecord(apiKey, modelId, modelName.trim(), billingMode, usage,
+                occurredAtEpochSeconds));
     }
 
     public TokenUsageRecord poll() {
@@ -44,13 +46,16 @@ public class TokenUsageQueue {
         private final String modelName;
         private final String billingMode;
         private final Usage usage;
+        private final long occurredAtEpochSeconds;
 
-        public TokenUsageRecord(String apiKey, int modelId, String modelName, String billingMode, Usage usage) {
+        public TokenUsageRecord(String apiKey, int modelId, String modelName, String billingMode, Usage usage,
+                                long occurredAtEpochSeconds) {
             this.apiKey = apiKey;
             this.modelId = modelId;
             this.modelName = modelName;
             this.billingMode = billingMode;
             this.usage = usage;
+            this.occurredAtEpochSeconds = occurredAtEpochSeconds;
         }
 
         public String getApiKey() {
@@ -71,6 +76,10 @@ public class TokenUsageQueue {
 
         public Usage getUsage() {
             return usage;
+        }
+
+        public long getOccurredAtEpochSeconds() {
+            return occurredAtEpochSeconds;
         }
     }
 }

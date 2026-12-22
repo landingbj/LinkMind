@@ -42,6 +42,7 @@ class ResponsesChatCompletionConverterTest {
         String body = "{\n" +
                 "  \"id\": \"resp_123\",\n" +
                 "  \"model\": \"gpt-4.1\",\n" +
+                "  \"created_at\": 1797909136,\n" +
                 "  \"output\": [\n" +
                 "    {\n" +
                 "      \"type\": \"reasoning\",\n" +
@@ -73,6 +74,7 @@ class ResponsesChatCompletionConverterTest {
         ChatCompletionResult result = ResponsesChatCompletionConverter.convertResponse(body);
         assertEquals("resp_123", result.getId());
         assertEquals("gpt-4.1", result.getModel());
+        assertEquals(1797909136L, result.getCreated());
         assertEquals("hello world", result.getChoices().get(0).getMessage().getContent());
         assertEquals("reasoning summary", result.getChoices().get(0).getMessage().getReasoning_content());
         assertEquals(1, result.getChoices().get(0).getMessage().getTool_calls().size());

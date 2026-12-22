@@ -54,7 +54,7 @@ function disposeTokenUsageChart() {
 /** Active API range from quick buttons; cleared when dates are edited manually. */
 window.__tokenUsageApiRange = 'today';
 window.tokenUsageListPage = 1;
-window.tokenUsageListPageSize = 20;
+window.tokenUsageListPageSize = 10;
 
 function loadTokenUsagePage() {
     disposeTokenUsageChart();
@@ -70,14 +70,14 @@ function loadTokenUsagePage() {
 
     window.__tokenUsageApiRange = 'today';
     window.tokenUsageListPage = 1;
-    window.tokenUsageListPageSize = 20;
+    window.tokenUsageListPageSize = 10;
 
     const today = formatTokenDateInput(new Date());
     const html = `
         <div id="token-usage-container" style="padding: 20px; min-height: 100%; background: #fff;">
             <div style="margin-bottom: 14px;">
                 <h2 style="margin: 0; font-size: 24px;">${tTextToken('使用情况')}</h2>
-                <div style="margin-top: 6px; color: #6b7280; font-size: 13px;">${tTextToken('查看服务端持久化的 LLM Token 用量与趋势（与聊天会话字符估算无关）。')}</div>
+                <div style="margin-top: 6px; color: #6b7280; font-size: 13px;">${tTextToken('查看当前账号名下全部 API Key 的扣费记录。')}</div>
             </div>
 
             <div style="background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; margin-bottom: 14px;">
@@ -90,22 +90,19 @@ function loadTokenUsagePage() {
                     <input id="tokenDateStart" type="date" value="${today}" style="padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 12px;" />
                     <span style="color: #9ca3af;">${tTextToken('至')}</span>
                     <input id="tokenDateEnd" type="date" value="${today}" style="padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 12px;" />
-                    <select id="tokenMetricSelect" style="padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 12px;">
-                        <option value="tokens">Tokens</option>
-                        <option value="cost">${tTextToken('费用')}</option>
-                    </select>
                     <button type="button" id="tokenRefreshBtn" style="padding: 6px 12px; border: none; border-radius: 999px; background: #1296db; color: #fff; font-size: 12px; cursor: pointer;">${tTextToken('刷新')}</button>
                 </div>
                 <div style="margin-top: 8px; color: #9ca3af; font-size: 12px;">
-                    ${tTextToken('说明：费用为估算值（默认按 0.002 RMB / 1K Tokens）。自定义日期时按跨度映射为 today / 7d / 30d / all。')}
+                    ${tTextToken('金额来自 SaaS 计费流水，Key 仅显示脱敏摘要。')}
                 </div>
             </div>
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
                 ${tokenStatCardHtml(tTextToken('总 Tokens'), 'tokenTotalTokens', '—')}
-                ${tokenStatCardHtml(tTextToken('记录条数'), 'tokenTotalSessions', '—')}
-                ${tokenStatCardHtml(tTextToken('日均 Tokens'), 'tokenAvgDailyTokens', '—')}
-                ${tokenStatCardHtml(tTextToken('估算费用 (RMB)'), 'tokenEstimatedCost', '—')}
+                ${tokenStatCardHtml(tTextToken('消费 (RMB)'), 'tokenTotalCost', '—')}
+                ${tokenStatCardHtml(tTextToken('输入 Tokens'), 'tokenInputTokens', '—')}
+                ${tokenStatCardHtml(tTextToken('输出 Tokens'), 'tokenOutputTokens', '—')}
+                ${tokenStatCardHtml(tTextToken('计费记录'), 'tokenTotalRecords', '—')}
             </div>
 
             <div style="background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; margin-bottom: 14px;">
@@ -125,11 +122,12 @@ function loadTokenUsagePage() {
                             <tr style="background: #f9fafb;">
                                 <th style="${tokenThStyle()}">ID</th>
                                 <th style="${tokenThStyle()}">${tTextToken('时间')}</th>
-                                <th style="${tokenThStyle()}">${tTextToken('Prompt')}</th>
-                                <th style="${tokenThStyle()}">${tTextToken('Completion')}</th>
-                                <th style="${tokenThStyle()}">${tTextToken('Total')}</th>
-                                <th style="${tokenThStyle()}">${tTextToken('Saved')}</th>
-                                <th style="${tokenThStyle()}">${tTextToken('费用')}</th>
+                                <th style="${tokenThStyle()}">${tTextToken('Key')}</th>
+                                <th style="${tokenThStyle()}">${tTextToken('模型')}</th>
+                                <th style="${tokenThStyle()}">${tTextToken('输入')}</th>
+                                <th style="${tokenThStyle()}">${tTextToken('输出')}</th>
+                                <th style="${tokenThStyle()}">${tTextToken('总 Tokens')}</th>
+                                <th style="${tokenThStyle()}">${tTextToken('费用 (RMB)')}</th>
                             </tr>
                         </thead>
                         <tbody id="tokenSessionTbody"></tbody>
@@ -192,9 +190,6 @@ function bindTokenUsageEvents() {
         clearTokenQuickRangeSelection();
         window.__tokenUsageApiRange = null;
         window.tokenUsageListPage = 1;
-        refreshTokenUsageData();
-    });
-    $('#tokenMetricSelect').on('change', function() {
         refreshTokenUsageData();
     });
     $('#tokenRefreshBtn').on('click', function() {
@@ -274,27 +269,28 @@ function deriveTokenApiRangeFromDateInputs() {
 }
 
 function refreshTokenUsageData() {
-    const metric = $('#tokenMetricSelect').val() || 'tokens';
     const range = resolveTokenApiRange();
     const page = window.tokenUsageListPage || 1;
     const pageSize = window.tokenUsageListPageSize || 20;
     const locale = window.getCurrentLocale ? window.getCurrentLocale() : 'zh-CN';
+    const query = tokenUsageQueryParams(range, page, pageSize);
 
     $.when(
-        $.getJSON('/v1/token-statistics/overview', { range: range }),
-        $.getJSON('/v1/token-statistics/details', { range: range, page: page, pageSize: pageSize })
+        $.getJSON('/v1/token-statistics/overview', tokenUsageQueryParams(range, 1, 1)),
+        $.getJSON('/v1/token-statistics/details', query)
     ).done(function(ovPack, detPack) {
         const ov = firstResolvedPayload(ovPack) || {};
         const det = firstResolvedPayload(detPack) || {};
-        const totalTokens = Number(ov.totalTokens != null ? ov.totalTokens : 0);
-        const recordCount = Number(ov.recordCount != null ? ov.recordCount : 0);
-        const dailyAvg = Number(ov.dailyAvgTokens != null ? ov.dailyAvgTokens : 0);
-        const estimatedCost = ((totalTokens / 1000) * 0.002).toFixed(4);
+        const inputTokens = Number(ov.totalInputTokens != null ? ov.totalInputTokens : 0);
+        const outputTokens = Number(ov.totalOutputTokens != null ? ov.totalOutputTokens : 0);
+        const totalTokens = Number(ov.totalTokens != null ? ov.totalTokens : inputTokens + outputTokens);
+        const recordCount = Number(ov.total != null ? ov.total : 0);
 
         $('#tokenTotalTokens').text(totalTokens.toLocaleString(locale));
-        $('#tokenTotalSessions').text(recordCount.toLocaleString(locale));
-        $('#tokenAvgDailyTokens').text(dailyAvg.toLocaleString(locale));
-        $('#tokenEstimatedCost').text(estimatedCost);
+        $('#tokenTotalCost').text(formatTokenUsageCost(ov.totalCost));
+        $('#tokenInputTokens').text(inputTokens.toLocaleString(locale));
+        $('#tokenOutputTokens').text(outputTokens.toLocaleString(locale));
+        $('#tokenTotalRecords').text(recordCount.toLocaleString(locale));
 
         const totalRows = Number(det.total != null ? det.total : 0);
         const ps = Number(det.pageSize != null ? det.pageSize : pageSize);
@@ -305,7 +301,7 @@ function refreshTokenUsageData() {
             refreshTokenUsageData();
             return;
         }
-        $('#tokenSessionCountText').text(`${tTextToken('共')} ${totalRows} ${tTextToken('条记录')} · API ${range}`);
+        $('#tokenSessionCountText').text(`${tTextToken('共')} ${totalRows} ${tTextToken('条计费记录')}`);
 
         window.tokenUsageListPage = srvPage;
         updateTokenUsagePager(totalRows, srvPage, ps);
@@ -313,13 +309,38 @@ function refreshTokenUsageData() {
         renderTokenSessionTableFromApi(det.records || [], locale);
         fetchTokenChartRows(range, function(rows) {
             const { start, end } = getTokenRangeTime();
-            renderTokenUsageChart(rows, start, end, metric);
+            renderTokenUsageChart(rows, start, end);
         });
     }).fail(function(xhr) {
         const msg = (xhr && xhr.status) ? ('HTTP ' + xhr.status) : 'error';
         $('#tokenTotalTokens').text('—');
+        $('#tokenTotalCost').text('—');
+        $('#tokenInputTokens').text('—');
+        $('#tokenOutputTokens').text('—');
+        $('#tokenTotalRecords').text('—');
         $('#tokenSessionCountText').text(tTextToken('加载失败') + ': ' + msg);
     });
+}
+
+function tokenUsageQueryParams(range, page, pageSize) {
+    const bounds = getTokenRangeTime();
+    const start = new Date(bounds.start.getFullYear(), bounds.start.getMonth(), bounds.start.getDate());
+    const end = new Date(bounds.end.getFullYear(), bounds.end.getMonth(), bounds.end.getDate() + 1);
+    return {
+        range: range,
+        startTime: start.getTime(),
+        endTime: end.getTime(),
+        page: page,
+        pageSize: pageSize
+    };
+}
+
+function formatTokenUsageCost(value) {
+    const amount = Number(value != null ? value : 0);
+    if (!Number.isFinite(amount)) {
+        return '0';
+    }
+    return amount.toFixed(8).replace(/0+$/, '').replace(/\.$/, '') || '0';
 }
 
 function updateTokenUsagePager(total, page, pageSize) {
@@ -343,7 +364,7 @@ function fetchTokenChartRows(range, done) {
     const all = [];
 
     function next() {
-        $.getJSON('/v1/token-statistics/details', { range: range, page: page, pageSize: pageSize })
+        $.getJSON('/v1/token-statistics/details', tokenUsageQueryParams(range, page, pageSize))
             .done(function(data) {
                 const recs = data.records || [];
                 for (let i = 0; i < recs.length; i++) {
@@ -378,7 +399,7 @@ function renderTokenSessionTableFromApi(records, locale) {
     const tbody = $('#tokenSessionTbody');
     tbody.empty();
     if (!records.length) {
-        tbody.append(`<tr><td colspan="7" style="padding: 24px; text-align: center; color: #9ca3af;">${tTextToken('暂无数据')}</td></tr>`);
+        tbody.append(`<tr><td colspan="8" style="padding: 24px; text-align: center; color: #9ca3af;">${tTextToken('暂无数据')}</td></tr>`);
         return;
     }
     for (let i = 0; i < records.length; i++) {
@@ -386,24 +407,36 @@ function renderTokenSessionTableFromApi(records, locale) {
         const id = row.id != null ? row.id : '';
         const createdAt = pickRowCreatedAt(row);
         const dateLabel = createdAt ? new Date(createdAt).toLocaleString(locale) : '—';
-        const pt = Number(row.promptTokens != null ? row.promptTokens : 0);
-        const ct = Number(row.completionTokens != null ? row.completionTokens : 0);
+        const key = row.keyName ? `${row.keyName} (${row.keyHint || '***'})` : (row.keyHint || '***');
+        const provider = row.provider ? `${row.provider}/` : '';
+        const model = provider + (row.modelName || '—');
+        const pt = Number(row.inputTokens != null ? row.inputTokens : 0);
+        const ct = Number(row.outputTokens != null ? row.outputTokens : 0);
         const tt = pickRowTotalTokens(row);
-        const st = Number(row.savedTokens != null ? row.savedTokens : 0);
-        const cost = ((tt / 1000) * 0.002).toFixed(4);
+        const cost = formatTokenUsageCost(row.totalCost);
         const tr = `
             <tr>
                 <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${id}</td>
                 <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${dateLabel}</td>
+                <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${escapeTokenUsageHtml(key)}</td>
+                <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${escapeTokenUsageHtml(model)}</td>
                 <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${pt.toLocaleString(locale)}</td>
                 <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${ct.toLocaleString(locale)}</td>
                 <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${tt.toLocaleString(locale)}</td>
-                <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${st.toLocaleString(locale)}</td>
                 <td style="padding:10px;border-bottom:1px solid #f3f4f6;">${cost}</td>
             </tr>
         `;
         tbody.append(tr);
     }
+}
+
+function escapeTokenUsageHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 function formatDayKeyFromMs(ms) {
@@ -413,7 +446,7 @@ function formatDayKeyFromMs(ms) {
     return d.getFullYear() + '-' + m + '-' + day;
 }
 
-function renderTokenUsageChart(rows, start, end, metric) {
+function renderTokenUsageChart(rows, start, end) {
     const chartDom = document.getElementById('tokenUsageChart');
     const noDataDom = document.getElementById('tokenUsageNoData');
     const ec = getEcharts();
@@ -447,8 +480,7 @@ function renderTokenUsageChart(rows, start, end, metric) {
         const dayTokens = sumsByDay[key] || 0;
         points.push({
             label: label,
-            tokens: dayTokens,
-            cost: Number(((dayTokens / 1000) * 0.002).toFixed(6))
+            tokens: dayTokens
         });
     }
 
@@ -488,7 +520,6 @@ function renderTokenUsageChart(rows, start, end, metric) {
         });
     }
 
-    const isCost = metric === 'cost';
     const option = {
         tooltip: { trigger: 'axis' },
         grid: { left: 40, right: 20, top: 20, bottom: 35 },
@@ -503,7 +534,7 @@ function renderTokenUsageChart(rows, start, end, metric) {
             splitLine: { lineStyle: { color: '#eef2f7' } }
         },
         series: [{
-            data: points.map(function(item) { return isCost ? item.cost : item.tokens; }),
+            data: points.map(function(item) { return item.tokens; }),
             type: 'line',
             smooth: true,
             lineStyle: { color: '#ef4444', width: 2 },

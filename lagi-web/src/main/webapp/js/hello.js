@@ -149,9 +149,8 @@ function initHomeStatsCards() {
     loadHomeSavedTokensStat();
 }
 
-/** Guard days: inclusive calendar days from earliest token record to today. */
 function loadHomeGuardDaysStat() {
-    $.getJSON('/v1/token-statistics/guard')
+    $.getJSON('/v1/token-statistics/guard', { home: '1' })
         .done(function(data) {
             const n = Number(data && data.guardDays != null ? data.guardDays : 0);
             const $num = $('#homeStatGuardDays');
@@ -164,17 +163,11 @@ function loadHomeGuardDaysStat() {
                 $wrap.removeClass('home-stat-card__value--xs home-stat-card__value--sm home-stat-card__value--md');
                 $wrap.addClass(getHomeStatValueSizeClass(n));
             }
-        })
-        .fail(function() {
-            if (window.console && console.warn) {
-                console.warn('token statistics guard failed');
-            }
         });
 }
 
-/** Total saved tokens from server (all time). */
 function loadHomeSavedTokensStat() {
-    $.getJSON('/v1/token-statistics/overview', { range: 'all' })
+    $.getJSON('/v1/token-statistics/overview', { range: 'all', home: '1' })
         .done(function(data) {
             const n = Number(data && data.totalSavedTokens != null ? data.totalSavedTokens : 0);
             const $num = $('#homeStatSavedTokens');
@@ -186,11 +179,6 @@ function loadHomeSavedTokensStat() {
             if ($wrap.length) {
                 $wrap.removeClass('home-stat-card__value--xs home-stat-card__value--sm home-stat-card__value--md');
                 $wrap.addClass(getHomeStatValueSizeClass(n));
-            }
-        })
-        .fail(function() {
-            if (window.console && console.warn) {
-                console.warn('token statistics overview failed');
             }
         });
 }

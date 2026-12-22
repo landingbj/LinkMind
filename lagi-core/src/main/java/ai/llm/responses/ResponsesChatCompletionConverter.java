@@ -216,7 +216,7 @@ public final class ResponsesChatCompletionConverter {
         result.setId(root.path("id").asText(null));
         result.setModel(root.path("model").asText(null));
         result.setObject("chat.completion");
-        result.setCreated(System.currentTimeMillis() / 1000L);
+        result.setCreated(resolveOccurredAt(root));
 
         ChatMessage message = new ChatMessage();
         message.setRole("assistant");
@@ -241,6 +241,20 @@ public final class ResponsesChatCompletionConverter {
         result.setChoices(Collections.singletonList(choice));
         result.setUsage(toUsage(root.path("usage")));
         return result;
+    }
+
+    /**
+     * Responses API calls expose an upstream-created Unix timestamp as
+     * {@code created_at}. Preserve it so token billing uses the provider's
+     * event time rather than the LinkMind host clock. Some compatible
+     * providers use {@code created}, so accept that equivalent as well.
+     */
+    private static long resolveOccurredAt(JsonNode response) {
+        long createdAt = response.path("created_at").asLong(0L);
+        if (createdAt <= 0L) {
+            createdAt = response.path("created").asLong(0L);
+        }
+        return createdAt > 0L ? createdAt : System.currentTimeMillis() / 1000L;
     }
 
     private static ChatCompletionResult createDeltaChunk(String responseId, String delta) {

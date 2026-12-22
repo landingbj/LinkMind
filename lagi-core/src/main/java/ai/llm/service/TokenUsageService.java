@@ -81,7 +81,7 @@ public class TokenUsageService {
                 result.getId(), billingModel.getModelName(),
                 result.getUsage().getPrompt_tokens(),
                 result.getUsage().getCompletion_tokens());
-        recordUsage(result.getId(), effectiveApiKey, billingModel, result.getUsage());
+        recordUsage(result.getId(), effectiveApiKey, billingModel, result.getUsage(), result.getCreated());
     }
 
     /**
@@ -118,10 +118,11 @@ public class TokenUsageService {
         if (!ApikeyUtil.isLandingKey(apiKey)) {
             return;
         }
-        recordUsage(id, apiKey, BillingModelRegistry.resolve(modelName), usage);
+        recordUsage(id, apiKey, BillingModelRegistry.resolve(modelName), usage, 0L);
     }
 
-    private void recordUsage(String id, String apiKey, BillingModelRegistry.BillingModel billingModel, Usage usage) {
+    private void recordUsage(String id, String apiKey, BillingModelRegistry.BillingModel billingModel, Usage usage,
+                             long occurredAtEpochSeconds) {
         if (!ApikeyUtil.isLandingKey(apiKey)) {
             return;
         }
@@ -136,7 +137,7 @@ public class TokenUsageService {
             return;
         }
         boolean offered = tokenUsageQueue.enqueue(apiKey.trim(), billingModel.getModelId(), billingModel.getModelName(),
-                resolveBillingMode(usage), usage);
+                resolveBillingMode(usage), usage, occurredAtEpochSeconds);
         if (!offered) {
             log.warn("Token usage enqueue skipped");
         }
@@ -182,6 +183,9 @@ public class TokenUsageService {
         payload.put("inputTokens", u == null ? 0L : u.getPrompt_tokens());
         payload.put("cachedInputTokens", cachedInputTokens(u));
         payload.put("outputTokens", u == null ? 0L : u.getCompletion_tokens());
+        if (record.getOccurredAtEpochSeconds() > 0L) {
+            payload.put("occurredAt", record.getOccurredAtEpochSeconds());
+        }
         return gson.toJson(payload);
     }
 

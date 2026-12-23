@@ -575,6 +575,13 @@ public class LlmApiServlet extends BaseServlet {
         return ContextLoader.configuration.getGeneral().getLocalKey();
     }
 
+    private boolean isTokenChargeEnabled() {
+        return ContextLoader.configuration != null
+                && ContextLoader.configuration.getFunctions() != null
+                && ContextLoader.configuration.getFunctions().getChat() != null
+                && Boolean.TRUE.equals(ContextLoader.configuration.getFunctions().getChat().getTokenCharge());
+    }
+
     private void handleCompletionException(HttpServletResponse resp, ChatCompletionRequest chatCompletionRequest,
                                            String mateUrl, RRException e) throws IOException {
         if (mateUrl == null) {
@@ -761,14 +768,17 @@ public class LlmApiServlet extends BaseServlet {
         // (qwen-plus -> Alibaba/qwen-plus) before considering local BYOK.
         boolean landingKey = localKey == null && ApikeyUtil.isLandingKey(apiKey);
         if (landingKey) {
-            // Billing follows the model identity supplied by the client. Route
-            // aliasing below may add a provider prefix, which must not change
-            // the SaaS model row selected for balance deduction.
-            BillingModelRegistry.BillingModel billingModel = BillingModelRegistry.resolve(chatCompletionRequest.getModel());
-            if (billingModel == null) {
-                return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_BAD_REQUEST,
-                        LLMErrorConstants.INVALID_REQUEST_ERROR,
-                        "The requested model is not registered with a valid SaaS billing price.");
+            BillingModelRegistry.BillingModel billingModel = null;
+            if (isTokenChargeEnabled()) {
+                // Billing follows the model identity supplied by the client. Route
+                // aliasing below may add a provider prefix, which must not change
+                // the SaaS model row selected for balance deduction.
+                billingModel = BillingModelRegistry.resolve(chatCompletionRequest.getModel());
+                if (billingModel == null) {
+                    return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_BAD_REQUEST,
+                            LLMErrorConstants.INVALID_REQUEST_ERROR,
+                            "The requested model is not registered with a valid SaaS billing price.");
+                }
             }
             String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel());
             if (cloudModel != null) {
@@ -779,8 +789,10 @@ public class LlmApiServlet extends BaseServlet {
                         LLMErrorConstants.INVALID_REQUEST_ERROR,
                         "This LinkMind API key requires a configured cloud model alias for the requested model.");
             }
-            chatCompletionRequest.setBillingModelId(billingModel.getModelId());
-            chatCompletionRequest.setBillingModelName(billingModel.getModelName());
+            if (billingModel != null) {
+                chatCompletionRequest.setBillingModelId(billingModel.getModelId());
+                chatCompletionRequest.setBillingModelName(billingModel.getModelName());
+            }
             if (Boolean.TRUE.equals(chatCompletionRequest.getStream())) {
                 Map<String, Object> streamOptions = chatCompletionRequest.getStream_options();
                 if (streamOptions == null) {

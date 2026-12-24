@@ -12,6 +12,9 @@ import ai.utils.ApikeyUtil;
 import ai.utils.OkHttpUtil;
 import ai.utils.OkHttpUtil.HttpPostResult;
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
@@ -115,7 +118,7 @@ public class TokenUsageService {
     }
 
     public void recordUsage(String id, String apiKey, String modelName, Usage usage) {
-        if (!ApikeyUtil.isLandingKey(apiKey)) {
+        if (!ApikeyUtil.isActiveLandingKey(apiKey)) {
             return;
         }
         recordUsage(id, apiKey, BillingModelRegistry.resolve(modelName), usage, 0L);
@@ -123,7 +126,7 @@ public class TokenUsageService {
 
     private void recordUsage(String id, String apiKey, BillingModelRegistry.BillingModel billingModel, Usage usage,
                              long occurredAtEpochSeconds) {
-        if (!ApikeyUtil.isLandingKey(apiKey)) {
+        if (!ApikeyUtil.isActiveLandingKey(apiKey)) {
             return;
         }
         if (billingModel == null) {
@@ -156,10 +159,20 @@ public class TokenUsageService {
                     log.info("Sending calculateUsage request: {}", maskApiKeyInPayload(body));
                     HttpPostResult res = OkHttpUtil.postJsonWithStatus(CALCULATE_USAGE_URL, body);
                     if (res.getCode() == 200) {
+                        if (wasApiKeyDisabledByCharge(res.getBody())) {
+                            ApikeyUtil.markLandingKeyInactive(record.getApiKey());
+                            log.info("[{}] SaaS disabled API key after its balance was exhausted",
+                                    maskApiKey(record.getApiKey()));
+                        }
                         log.debug("calculateUsage success: {}", res.getBody());
                         break;
                     }
                     if (res.getCode() == 400) {
+                        if (isInactiveApiKeyError(res.getBody())) {
+                            ApikeyUtil.markLandingKeyInactive(record.getApiKey());
+                            log.warn("[{}] SaaS rejected billing for an inactive API key; local access is now blocked",
+                                    maskApiKey(record.getApiKey()));
+                        }
                         log.warn("calculateUsage client error (no retry): {} {}", res.getCode(), res.getBody());
                         break;
                     }
@@ -201,6 +214,28 @@ public class TokenUsageService {
     private String resolveBillingMode(Usage usage) {
         CompletionTokensDetails details = usage == null ? null : usage.getCompletion_tokens_details();
         return details != null && details.getReasoning_tokens() > 0 ? "reasoning" : "standard";
+    }
+
+    private boolean wasApiKeyDisabledByCharge(String responseBody) {
+        if (isBlank(responseBody)) {
+            return false;
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(responseBody);
+            if (!parsed.isJsonObject()) {
+                return false;
+            }
+            JsonObject response = parsed.getAsJsonObject();
+            JsonElement active = response.get("apiKeyActive");
+            return active != null && !active.isJsonNull() && !active.getAsBoolean();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isInactiveApiKeyError(String responseBody) {
+        return responseBody != null
+                && responseBody.toLowerCase(java.util.Locale.ROOT).contains("invalid or inactive api key");
     }
 
     private static boolean isBlank(String s) {

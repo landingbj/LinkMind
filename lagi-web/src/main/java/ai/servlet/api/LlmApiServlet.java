@@ -768,6 +768,11 @@ public class LlmApiServlet extends BaseServlet {
         // (qwen-plus -> Alibaba/qwen-plus) before considering local BYOK.
         boolean landingKey = localKey == null && ApikeyUtil.isLandingKey(apiKey);
         if (landingKey) {
+            if (!ApikeyUtil.isActiveLandingKey(apiKey)) {
+                return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_UNAUTHORIZED,
+                        LLMErrorConstants.UNAUTHORIZED_CODE,
+                        "This LinkMind API key is inactive or the account balance is insufficient.");
+            }
             BillingModelRegistry.BillingModel billingModel = null;
             if (isTokenChargeEnabled()) {
                 // Billing follows the model identity supplied by the client. Route

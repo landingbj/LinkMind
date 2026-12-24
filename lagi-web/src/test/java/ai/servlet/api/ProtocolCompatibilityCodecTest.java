@@ -103,6 +103,32 @@ class ProtocolCompatibilityCodecTest {
     }
 
     @Test
+    void groupsParallelResponsesFunctionCallsBeforeAppendingToolResults() throws Exception {
+        JsonNode request = MAPPER.readTree("{"
+                + "\"model\":\"DeepSeek/deepseek-v4-pro\","
+                + "\"input\":["
+                + "{\"type\":\"function_call\",\"call_id\":\"call_a\",\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"},"
+                + "{\"type\":\"function_call\",\"call_id\":\"call_b\",\"name\":\"list_dir\",\"arguments\":\"{\\\"path\\\":\\\".\\\"}\"},"
+                + "{\"type\":\"function_call_output\",\"call_id\":\"call_a\",\"output\":\"file contents\"},"
+                + "{\"type\":\"function_call_output\",\"call_id\":\"call_b\",\"output\":\"[a.txt]\"},"
+                + "{\"role\":\"user\",\"content\":\"continue\"}]}" );
+
+        ChatCompletionRequest converted = codec.toResponsesRequest(request, null);
+        List<ChatMessage> messages = converted.getMessages();
+
+        assertEquals(4, messages.size());
+        assertEquals("assistant", messages.get(0).getRole());
+        assertEquals(2, messages.get(0).getTool_calls().size());
+        assertEquals("call_a", messages.get(0).getTool_calls().get(0).getId());
+        assertEquals("call_b", messages.get(0).getTool_calls().get(1).getId());
+        assertEquals("tool", messages.get(1).getRole());
+        assertEquals("call_a", messages.get(1).getTool_call_id());
+        assertEquals("tool", messages.get(2).getRole());
+        assertEquals("call_b", messages.get(2).getTool_call_id());
+        assertEquals("user", messages.get(3).getRole());
+    }
+
+    @Test
     void emitsAnthropicAndResponsesToolResults() throws Exception {
         ChatCompletionResult result = completionWithToolCall();
 

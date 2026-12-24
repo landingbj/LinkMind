@@ -281,8 +281,18 @@ public final class ProtocolCompatibilityCodec {
         if (!input.isArray()) {
             throw new ProtocolException(400, "invalid_request_error", "input must be text or an array");
         }
+        // A Responses request represents parallel calls as adjacent function_call
+        // items.  Chat Completions represents that same turn as one assistant
+        // message containing all tool_calls.  Splitting it into one assistant
+        // message per call places the second assistant message before the first
+        // tool result, which strict providers (including DeepSeek) reject.
+        ChatMessage pendingToolCalls = null;
         for (JsonNode item : input) {
             if (item.isTextual()) {
+                if (pendingToolCalls != null) {
+                    target.add(pendingToolCalls);
+                    pendingToolCalls = null;
+                }
                 target.add(message("user", item.asText()));
                 continue;
             }
@@ -298,6 +308,10 @@ public final class ProtocolCompatibilityCodec {
                 if ("developer".equals(role)) {
                     role = "system";
                 }
+                if (pendingToolCalls != null) {
+                    target.add(pendingToolCalls);
+                    pendingToolCalls = null;
+                }
                 target.add(message(role, contentToInternalContent(item.get("content"))));
             } else if ("function_call".equals(type)) {
                 ToolCall call = new ToolCall();
@@ -307,16 +321,25 @@ public final class ProtocolCompatibilityCodec {
                 function.setName(requiredText(item, "name"));
                 function.setArguments(item.path("arguments").asText("{}"));
                 call.setFunction(function);
-                ChatMessage message = message("assistant", "");
-                message.setTool_calls(Collections.singletonList(call));
-                target.add(message);
+                if (pendingToolCalls == null) {
+                    pendingToolCalls = message("assistant", "");
+                    pendingToolCalls.setTool_calls(new ArrayList<ToolCall>());
+                }
+                pendingToolCalls.getTool_calls().add(call);
             } else if ("function_call_output".equals(type)) {
+                if (pendingToolCalls != null) {
+                    target.add(pendingToolCalls);
+                    pendingToolCalls = null;
+                }
                 ChatMessage toolResult = message("tool", contentToText(item.get("output")));
                 toolResult.setTool_call_id(requiredText(item, "call_id"));
                 target.add(toolResult);
             } else if (!"item_reference".equals(type)) {
                 throw new ProtocolException(400, "invalid_request_error", "unsupported input item type: " + type);
             }
+        }
+        if (pendingToolCalls != null) {
+            target.add(pendingToolCalls);
         }
     }
 

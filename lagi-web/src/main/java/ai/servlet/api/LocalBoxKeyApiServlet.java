@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,8 @@ public class LocalBoxKeyApiServlet extends BaseServlet {
         String action = action(req);
         if ("usage".equals(action)) {
             writeUsage(req, resp);
+        } else if ("secret".equals(action)) {
+            writeSecret(req, resp);
         } else {
             writeList(req, resp);
         }
@@ -99,18 +102,38 @@ public class LocalBoxKeyApiServlet extends BaseServlet {
         writeJson(resp, statisticsDao.summarize(range, subjectId.trim()));
     }
 
+    private void writeSecret(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String rawId = req.getParameter("id");
+        try {
+            long id = Long.parseLong(rawId);
+            if (id <= 0) {
+                throw new NumberFormatException("id must be positive");
+            }
+            LocalBoxKey key = keyService.getSecret(id);
+            if (key == null) {
+                writeError(resp, HttpServletResponse.SC_NOT_FOUND, "active local key was not found");
+                return;
+            }
+            writeJson(resp, key);
+        } catch (NumberFormatException e) {
+            writeError(resp, HttpServletResponse.SC_BAD_REQUEST, "id is required");
+        } catch (Exception e) {
+            log("local key secret lookup failed", e);
+            writeError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "local key storage is unavailable");
+        }
+    }
+
     private boolean authorize(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         LocalKeyConfig config = localKeyConfig();
         if (config.getEnable() != null && !config.getEnable()) {
             writeError(resp, HttpServletResponse.SC_NOT_FOUND, "local key service is disabled");
             return false;
         }
+        if (isLoopbackManagementRequest(req)) {
+            return true;
+        }
         String adminKey = config.getAdminKey();
         if (adminKey == null || adminKey.trim().isEmpty()) {
-            String address = req.getRemoteAddr();
-            if ("127.0.0.1".equals(address) || "::1".equals(address) || "0:0:0:0:0:0:0:1".equals(address)) {
-                return true;
-            }
             writeError(resp, HttpServletResponse.SC_FORBIDDEN,
                     "local key management requires general.local_key.admin_key outside loopback");
             return false;
@@ -122,6 +145,82 @@ public class LocalBoxKeyApiServlet extends BaseServlet {
         }
         writeError(resp, HttpServletResponse.SC_UNAUTHORIZED, "invalid local key management credential");
         return false;
+    }
+
+    /**
+     * Do not mistake a same-host reverse proxy for a local browser.  A proxy
+     * commonly connects to Tomcat from 127.0.0.1 while preserving the actual
+     * remote client in a forwarding header.  Any non-loopback (or malformed)
+     * forwarded address therefore requires the configured admin credential.
+     * Reverse proxies must continue to overwrite, rather than trust, incoming
+     * forwarding headers from Internet clients.
+     */
+    private boolean isLoopbackManagementRequest(HttpServletRequest req) {
+        if (!isLoopbackAddress(req.getRemoteAddr())) {
+            return false;
+        }
+        return hasOnlyLoopbackForwardedAddresses(req, "X-Forwarded-For")
+                && hasOnlyLoopbackForwardedAddresses(req, "X-Real-IP")
+                && hasOnlyLoopbackForwardedAddresses(req, "Forwarded");
+    }
+
+    private boolean hasOnlyLoopbackForwardedAddresses(HttpServletRequest req, String headerName) {
+        Enumeration<String> headers = req.getHeaders(headerName);
+        while (headers != null && headers.hasMoreElements()) {
+            String header = headers.nextElement();
+            if (header == null || header.trim().isEmpty()) {
+                return false;
+            }
+            String[] values = header.split(",");
+            for (String value : values) {
+                String address = addressFromForwardedValue(value, "Forwarded".equalsIgnoreCase(headerName));
+                if (!isLoopbackAddress(address)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private String addressFromForwardedValue(String value, boolean standardForwarded) {
+        if (value == null) {
+            return null;
+        }
+        String candidate = value.trim();
+        if (standardForwarded) {
+            String[] attributes = candidate.split(";");
+            candidate = null;
+            for (String attribute : attributes) {
+                int equals = attribute.indexOf('=');
+                if (equals > 0 && "for".equalsIgnoreCase(attribute.substring(0, equals).trim())) {
+                    candidate = attribute.substring(equals + 1).trim();
+                    break;
+                }
+            }
+            if (candidate == null) {
+                return null;
+            }
+        }
+        if (candidate.length() >= 2 && candidate.charAt(0) == '"'
+                && candidate.charAt(candidate.length() - 1) == '"') {
+            candidate = candidate.substring(1, candidate.length() - 1);
+        }
+        if (candidate.startsWith("[")) {
+            int closing = candidate.indexOf(']');
+            return closing > 0 ? candidate.substring(1, closing) : null;
+        }
+        int colon = candidate.indexOf(':');
+        // IPv4 X-Forwarded-For values may include a port.  IPv6 addresses
+        // contain multiple colons and are left intact.
+        if (colon > 0 && colon == candidate.lastIndexOf(':')) {
+            candidate = candidate.substring(0, colon);
+        }
+        return candidate;
+    }
+
+    private boolean isLoopbackAddress(String address) {
+        return "127.0.0.1".equals(address) || "::1".equals(address)
+                || "0:0:0:0:0:0:0:1".equals(address);
     }
 
     private LocalKeyConfig localKeyConfig() {

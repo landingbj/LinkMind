@@ -89,6 +89,19 @@ final class LocalBoxKeyDao {
         }
     }
 
+    LocalBoxKey findById(long id, boolean includeSecret) throws SQLException {
+        initialize();
+        String sql = "SELECT id, subject_id, display_name, api_key, key_hint, remark, status, created_at, "
+                + "last_used_at, revoked_at FROM linkmind_local_api_keys WHERE id = ? LIMIT 1";
+        try (Connection connection = HikariDS.getConnection(AiGlobal.DEFAULT_DB);
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? map(result, includeSecret) : null;
+            }
+        }
+    }
+
     List<LocalBoxKey> list(String subjectId) throws SQLException {
         initialize();
         boolean scoped = subjectId != null && !subjectId.trim().isEmpty();

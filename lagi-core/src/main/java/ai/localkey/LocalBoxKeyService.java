@@ -46,6 +46,12 @@ public class LocalBoxKeyService {
         return dao.list(subjectId);
     }
 
+    /** Full key material is exposed only through the management endpoint. */
+    public LocalBoxKey getSecret(long id) throws SQLException {
+        LocalBoxKey key = dao.findById(id, true);
+        return key != null && key.isActive() ? key : null;
+    }
+
     public boolean revoke(long id) throws SQLException {
         return dao.revoke(id);
     }

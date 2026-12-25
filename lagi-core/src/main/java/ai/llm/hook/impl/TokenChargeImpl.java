@@ -6,6 +6,7 @@ import ai.annotation.Order;
 import ai.llm.hook.AfterModel;
 import ai.llm.pojo.ModelContext;
 import ai.llm.service.TokenUsageService;
+import ai.localkey.LocalBoxKeyService;
 import ai.openai.pojo.ChatCompletionResult;
 import ai.openai.pojo.Usage;
 import io.reactivex.Observable;
@@ -63,7 +64,9 @@ public class TokenChargeImpl implements AfterModel {
     }
 
     private void charge(ModelContext context, ChatCompletionResult result) {
-        if (context == null) {
+        if (context == null || LocalBoxKeyService.isLocalKey(context.getUserApiKey())) {
+            // lmk_ keys are scoped to this node. They are recorded by
+            // TokenStatisticsImpl but must never become SaaS billing events.
             return;
         }
         String apiKey = context.getUserApiKey();

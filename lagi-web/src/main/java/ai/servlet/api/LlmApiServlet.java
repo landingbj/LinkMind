@@ -456,13 +456,15 @@ public class LlmApiServlet extends BaseServlet {
      */
     private Set<String> resolveModelsForRequest(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String apiKey = ApikeyUtil.extractBearerToken(req.getHeader("Authorization"));
+        LocalKeyConfig localConfig = localKeyConfig();
         if (StrUtil.isBlank(apiKey)) {
-            // Preserve the historical no-auth discovery response for existing
-            // consoles and scripts. Key-aware filtering applies only when a
-            // caller actually supplies a credential.
+            if (!Boolean.TRUE.equals(localConfig.getAllowAnonymous())) {
+                writeModelListError(resp, HttpServletResponse.SC_UNAUTHORIZED,
+                        "An API key is required by this LinkMind local node.");
+                return null;
+            }
             return BringYourOwnKeyRouter.configuredModels();
         }
-        LocalKeyConfig localConfig = localKeyConfig();
         if (LocalBoxKeyService.isLocalKey(apiKey)) {
             if (Boolean.FALSE.equals(localConfig.getEnable())) {
                 writeModelListError(resp, HttpServletResponse.SC_NOT_FOUND, "local key service is disabled");
@@ -483,7 +485,17 @@ public class LlmApiServlet extends BaseServlet {
             }
             return BringYourOwnKeyRouter.configuredLocalKeyModels(localConfig.getCloudBackend());
         }
+        if (Boolean.TRUE.equals(localConfig.getRequireLocalKey())) {
+            writeModelListError(resp, HttpServletResponse.SC_UNAUTHORIZED,
+                    "This LinkMind local node only accepts an active local lmk_ API key.");
+            return null;
+        }
         if (ApikeyUtil.isLandingKey(apiKey)) {
+            if (!ApikeyUtil.isActiveLandingKey(apiKey)) {
+                writeModelListError(resp, HttpServletResponse.SC_UNAUTHORIZED,
+                        "This LinkMind SaaS API key is inactive or the account balance is insufficient.");
+                return null;
+            }
             return BringYourOwnKeyRouter.configuredCloudModels(localConfig.getCloudBackend());
         }
         return BringYourOwnKeyRouter.configuredDirectModels();
@@ -543,7 +555,11 @@ public class LlmApiServlet extends BaseServlet {
     private boolean routeLocalKeyRequest(LocalBoxKey localKey, HttpServletResponse resp,
                                          ChatCompletionRequest request) throws IOException {
         String requestedModel = request.getModel();
-        if (BringYourOwnKeyRouter.hasConfiguredDirectBackend(requestedModel)) {
+        String directModel = BringYourOwnKeyRouter.resolveConfiguredDirectModel(requestedModel);
+        if (directModel != null) {
+            request.setModel(directModel);
+            request.setSelectedBackendApiKey(null);
+            request.setUseCallerProvidedApiKey(null);
             request.setRouteSource("direct_provider");
             return true;
         }
@@ -567,12 +583,24 @@ public class LlmApiServlet extends BaseServlet {
         return false;
     }
 
-    private LocalKeyConfig localKeyConfig() {
+    protected LocalKeyConfig localKeyConfig() {
         if (ContextLoader.configuration == null || ContextLoader.configuration.getGeneral() == null
                 || ContextLoader.configuration.getGeneral().getLocalKey() == null) {
             return new LocalKeyConfig();
         }
         return ContextLoader.configuration.getGeneral().getLocalKey();
+    }
+
+    /**
+     * Whether a request that has no caller credential may use this local
+     * node's configured default route. Protocol compatibility endpoints use
+     * the same rule before they create a response wrapper, so an internal
+     * authentication error can never be mistaken for a completed response.
+     */
+    protected boolean isAnonymousRequestAllowed() {
+        LocalKeyConfig config = localKeyConfig();
+        return !Boolean.TRUE.equals(config.getRequireLocalKey())
+                && Boolean.TRUE.equals(config.getAllowAnonymous());
     }
 
     private boolean isTokenChargeEnabled() {
@@ -755,9 +783,21 @@ public class LlmApiServlet extends BaseServlet {
     private boolean prepareRequestRouting(HttpServletResponse resp,
                                           ChatCompletionRequest chatCompletionRequest) throws IOException {
         String apiKey = chatCompletionRequest.getApiKey();
+        LocalKeyConfig localConfig = localKeyConfig();
         LocalBoxKey localKey = authenticateLocalKey(apiKey, resp, chatCompletionRequest);
         if (LocalBoxKeyService.isLocalKey(apiKey) && localKey == null) {
             return false;
+        }
+        if (localKey == null && Boolean.TRUE.equals(localConfig.getRequireLocalKey())) {
+            return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_UNAUTHORIZED,
+                    LLMErrorConstants.UNAUTHORIZED_CODE,
+                    "This LinkMind local node only accepts an active local lmk_ API key.");
+        }
+        if (localKey == null && StrUtil.isBlank(apiKey)
+                && !Boolean.TRUE.equals(localConfig.getAllowAnonymous())) {
+            return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_UNAUTHORIZED,
+                    LLMErrorConstants.UNAUTHORIZED_CODE,
+                    "An API key is required by this LinkMind local node.");
         }
         if (localKey != null && !routeLocalKeyRequest(localKey, resp, chatCompletionRequest)) {
             return false;
@@ -785,7 +825,8 @@ public class LlmApiServlet extends BaseServlet {
                             "The requested model is not registered with a valid SaaS billing price.");
                 }
             }
-            String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel());
+            String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel(),
+                    localConfig.getCloudBackend());
             if (cloudModel != null) {
                 chatCompletionRequest.setModel(cloudModel);
             } else if (chatCompletionRequest.getModel() != null
@@ -811,6 +852,7 @@ public class LlmApiServlet extends BaseServlet {
             // Stage 3 deliberately sets a different selected key below.
             chatCompletionRequest.setSelectedBackendApiKey(apiKey);
             chatCompletionRequest.setUseCallerProvidedApiKey(true);
+            chatCompletionRequest.setRouteSource("cloud_saas");
         }
 
         BringYourOwnKeyRouter.Decision byok = localKey == null
@@ -821,6 +863,14 @@ public class LlmApiServlet extends BaseServlet {
             // request only. It is never written to lagi.yml or a key pool.
             chatCompletionRequest.setSelectedBackendApiKey(apiKey);
             chatCompletionRequest.setUseCallerProvidedApiKey(true);
+            chatCompletionRequest.setModel(byok.getResolvedModel());
+            chatCompletionRequest.setRouteSource("caller_provider");
+            return true;
+        }
+        if (localKey == null && !landingKey && StrUtil.isBlank(apiKey)) {
+            // Anonymous access is an explicit local-node choice. Preserve the
+            // legacy configured-default route when it is enabled.
+            chatCompletionRequest.setRouteSource("anonymous_local");
             return true;
         }
         if (localKey == null && !landingKey && !ApikeyUtil.validateModelApiKey(apiKey)) {
@@ -1026,6 +1076,9 @@ public class LlmApiServlet extends BaseServlet {
     }
 
     private void embeddings(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        if (!authorizeEmbeddings(req, resp)) {
+            return;
+        }
         OpenAIEmbeddingRequest request = gson.fromJson(requestToJson(req), OpenAIEmbeddingRequest.class);
         Embeddings embeddings = EmbeddingFactory.getEmbedding(config.getLLM().getEmbedding());
         List<List<Float>> embeddingDataList = embeddings.createEmbedding(request.getInput());
@@ -1037,5 +1090,62 @@ public class LlmApiServlet extends BaseServlet {
             result.put("data", embeddingDataList);
         }
         responsePrint(resp, toJson(result));
+    }
+
+    /**
+     * Embeddings historically used the box's configured embedding backend and
+     * skipped the chat servlet's key guard altogether. Keep that backend
+     * behaviour for compatibility, but apply the same admission boundary as
+     * chat: invalid/revoked lmk_ keys and inactive SaaS keys never reach it.
+     * A vendor BYOK is accepted as an authenticated caller credential here;
+     * provider-specific embedding forwarding remains a separate adapter
+     * capability and is deliberately not faked by substituting the box key.
+     */
+    private boolean authorizeEmbeddings(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String apiKey = ApikeyUtil.extractBearerToken(req.getHeader("Authorization"));
+        LocalKeyConfig config = localKeyConfig();
+        if (StrUtil.isBlank(apiKey)) {
+            if (Boolean.TRUE.equals(config.getAllowAnonymous())) {
+                return true;
+            }
+            return writeEmbeddingAuthorizationError(resp, "An API key is required by this LinkMind local node.");
+        }
+        if (LocalBoxKeyService.isLocalKey(apiKey)) {
+            if (Boolean.FALSE.equals(config.getEnable())) {
+                return writeEmbeddingAuthorizationError(resp, "Local box key service is disabled.");
+            }
+            try {
+                if (localBoxKeyService.authenticate(apiKey) != null) {
+                    return true;
+                }
+            } catch (Exception e) {
+                logger.error("local box key lookup failed for embeddings", e);
+                resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                return writeEmbeddingAuthorizationError(resp, "Local box key storage is unavailable.");
+            }
+            return writeEmbeddingAuthorizationError(resp, "The local LinkMind API key is invalid or revoked.");
+        }
+        if (Boolean.TRUE.equals(config.getRequireLocalKey())) {
+            return writeEmbeddingAuthorizationError(resp,
+                    "This LinkMind local node only accepts an active local lmk_ API key.");
+        }
+        if (ApikeyUtil.isLandingKey(apiKey) && !ApikeyUtil.isActiveLandingKey(apiKey)) {
+            return writeEmbeddingAuthorizationError(resp,
+                    "This LinkMind SaaS API key is inactive or the account balance is insufficient.");
+        }
+        return true;
+    }
+
+    private boolean writeEmbeddingAuthorizationError(HttpServletResponse resp, String message) throws IOException {
+        if (resp.getStatus() < 400) {
+            resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        }
+        Map<String, Object> error = new LinkedHashMap<String, Object>();
+        Map<String, String> detail = new LinkedHashMap<String, String>();
+        detail.put("message", message);
+        detail.put("type", "authentication_error");
+        error.put("error", detail);
+        responsePrint(resp, gson.toJson(error));
+        return false;
     }
 }

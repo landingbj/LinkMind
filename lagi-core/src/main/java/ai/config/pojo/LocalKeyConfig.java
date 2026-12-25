@@ -18,4 +18,19 @@ public class LocalKeyConfig {
     /** Name of the configured Landing backend used for cloud fallback. */
     @JsonProperty("cloud_backend")
     private String cloudBackend = "landing";
+
+    /**
+     * Anonymous model requests are unsafe on a LAN because they consume the
+     * box owner's configured provider credentials. Keep them closed by
+     * default; a single-user box can opt in explicitly.
+     */
+    @JsonProperty("allow_anonymous")
+    private Boolean allowAnonymous = false;
+
+    /**
+     * Optional closed mode for managed intranets. When enabled, only a
+     * box-issued {@code lmk_} credential may invoke the local node.
+     */
+    @JsonProperty("require_local_key")
+    private Boolean requireLocalKey = false;
 }

@@ -1,6 +1,8 @@
 package ai.servlet;
 
 import ai.config.ConfigUtil;
+import ai.config.ContextLoader;
+import ai.config.pojo.LocalKeyConfig;
 import ai.dto.ModelApiKey;
 import ai.migrate.service.ApiKeyService;
 import ai.utils.ApikeyUtil;
@@ -76,7 +78,7 @@ public class ApiKeyServlet extends BaseServlet {
             List<ModelApiKey> data = apiKeyService.listApiKeys(userId);
             result.put("status", "success");
             result.put("data", data);
-            result.put("localApiKeyEditable", apiKeyService.isLocalApiKeyEditable());
+            appendLocalMode(result);
         } catch (Exception e) {
             log.error("Failed to list API keys: {}", e.getMessage(), e);
             result.put("status", "failed");
@@ -114,7 +116,7 @@ public class ApiKeyServlet extends BaseServlet {
             List<String> data = apiKeyService.listProviders();
             result.put("status", "success");
             result.put("data", data);
-            result.put("localApiKeyEditable", apiKeyService.isLocalApiKeyEditable());
+            appendLocalMode(result);
         } catch (Exception e) {
             log.error("Failed to list providers: {}", e.getMessage(), e);
             result.put("status", "failed");
@@ -247,6 +249,17 @@ public class ApiKeyServlet extends BaseServlet {
 
     private boolean shouldProxyToCascade() {
         return ConfigUtil.isCascadeProxyEnabled();
+    }
+
+    /** UI capability flags only; local-key secrets are never returned here. */
+    private void appendLocalMode(Map<String, Object> result) {
+        result.put("localApiKeyEditable", apiKeyService.isLocalApiKeyEditable());
+        LocalKeyConfig localKey = ContextLoader.configuration == null
+                || ContextLoader.configuration.getGeneral() == null
+                ? null : ContextLoader.configuration.getGeneral().getLocalKey();
+        result.put("localKeyEnabled", localKey == null || !Boolean.FALSE.equals(localKey.getEnable()));
+        result.put("localKeyManagementRemote", localKey != null
+                && localKey.getAdminKey() != null && !localKey.getAdminKey().trim().isEmpty());
     }
 
     private String buildTargetUrl(String cascadeApiAddress, HttpServletRequest req) {

@@ -1,5 +1,15 @@
 system_title: LinkMind
 
+# Local-node defaults. A packaged/DIY LinkMind instance records local token
+# statistics but does not create SaaS billing events. Keep anonymous callers
+# off on LAN deployments; a single-user box can explicitly opt in.
+general:
+  local_api_key_editable: true
+  local_key:
+    enable: true
+    allow_anonymous: false
+    require_local_key: false
+
 models:
 
   # qwen (TongyiQianwen) is an advanced large-scale language model developed by Alibaba Cloud
@@ -89,6 +99,7 @@ functions:
       api_key: you-api-key
 
   chat:
+    token_charge: false
     route: best((landing&qwen),(kimi|chatgpt))
     filter: sensitive,priority,stopping,continue
     input_compression: true

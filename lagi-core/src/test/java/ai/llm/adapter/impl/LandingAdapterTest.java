@@ -25,6 +25,8 @@ class LandingAdapterTest {
     @Test
     void finalServerDelegatesPrefixedModelToRegisteredProvider() {
         RecordingAdapter claude = new RecordingAdapter();
+        claude.setType("Anthropic");
+        claude.setModel("claude-opus-4-8");
         claude.setApiKey("nexrouter-key");
         LlmManager.getInstance().register("claude-opus-4-8", claude);
 
@@ -43,6 +45,8 @@ class LandingAdapterTest {
     @Test
     void finalServerDelegatesPrefixedStreamingModelToRegisteredProvider() {
         RecordingAdapter gemini = new RecordingAdapter();
+        gemini.setType("Google");
+        gemini.setModel("gemini-3.8-flash");
         gemini.setApiKey("nexrouter-key");
         LlmManager.getInstance().register("gemini-3.8-flash", gemini);
 

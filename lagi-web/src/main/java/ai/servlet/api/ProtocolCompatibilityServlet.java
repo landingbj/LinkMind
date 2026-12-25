@@ -36,12 +36,17 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");
         ProtocolCompatibilityCodec.Protocol protocol = resolveProtocol(req);
+        String apiKey = extractClientApiKey(req, protocol);
+        if (apiKey == null && !isAnonymousRequestAllowed()) {
+            writeProtocolError(resp, protocol, HttpServletResponse.SC_UNAUTHORIZED,
+                    "authentication_error", "An API key is required by this LinkMind local node.");
+            return;
+        }
         try {
             JsonNode body = MAPPER.readTree(requestToJson(req));
             if (body == null) {
                 throw new ProtocolCompatibilityCodec.ProtocolException(400, "invalid_request_error", "request body is required");
             }
-            String apiKey = extractClientApiKey(req, protocol);
             String owner = apiKey == null || apiKey.isEmpty()
                     ? "session:" + req.getSession().getId() : "key:" + apiKey;
             String previousResponseId = protocol == ProtocolCompatibilityCodec.Protocol.RESPONSES
@@ -201,16 +206,19 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
         @Override
         public void setStatus(int status) {
             this.status = status;
+            target.setStatus(status);
         }
 
         @Override
         public void sendError(int status) {
             this.status = status;
+            target.setStatus(status);
         }
 
         @Override
         public void sendError(int status, String message) {
             this.status = status;
+            target.setStatus(status);
             body.append(message == null ? "" : message);
         }
 
@@ -247,6 +255,11 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
 
         private synchronized void flushInternal(boolean finish) throws IOException {
             if (closed) {
+                return;
+            }
+            if (!stream && status >= HttpServletResponse.SC_BAD_REQUEST) {
+                emitNonStreamingResponse();
+                targetWriter.flush();
                 return;
             }
             if (stream) {
@@ -319,6 +332,10 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             target.setStatus(httpStatus);
             try {
                 JsonNode node = MAPPER.readTree(body.toString());
+                if (httpStatus >= HttpServletResponse.SC_BAD_REQUEST) {
+                    writeErrorFromInternalBody(node);
+                    return;
+                }
                 if (node == null || !node.has("choices")) {
                     writeErrorFromInternalBody(node);
                     return;
@@ -338,11 +355,15 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
 
         private void writeErrorFromInternalBody(JsonNode node) {
             String message = "LinkMind request failed";
+            String type = "api_error";
             if (node != null && node.has("error")) {
                 JsonNode error = node.get("error");
                 message = error.isTextual() ? error.asText() : error.path("message").asText(message);
+                if (!error.isTextual()) {
+                    type = error.path("type").asText(type);
+                }
             }
-            writeProtocolError("api_error", message);
+            writeProtocolError(type, message);
         }
 
         private void writeProtocolError(String type, String message) {

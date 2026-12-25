@@ -6,12 +6,14 @@ import ai.config.ConfigUtil;
 import ai.llm.adapter.ILlmAdapter;
 import ai.llm.utils.LLMErrorConstants;
 import ai.llm.utils.ExtraBodyUtil;
-import ai.manager.LlmManager;
+import ai.llm.routing.BringYourOwnKeyRouter;
+import ai.common.ModelService;
 import ai.openai.pojo.ChatCompletionRequest;
 import ai.openai.pojo.ChatCompletionResult;
 import ai.openai.utils.MultimodalTraceUtil;
 import ai.openai.pojo.ExtraBody;
 import io.reactivex.Observable;
+import okhttp3.HttpUrl;
 
 public class LandingAdapter extends OpenAIStandardAdapter {
     private final String DEFAULT_BASE_URL = "https://ai.linkmind.top";
@@ -66,49 +68,42 @@ public class LandingAdapter extends OpenAIStandardAdapter {
      * provider adapter, not call this server's HTTP endpoint again.
      */
     private ILlmAdapter resolveFinalAdapter(ChatCompletionRequest request) {
-        if (!isFinalServer() || request == null || request.getModel() == null
-                || request.getModel().indexOf('/') < 0) {
+        if (!isFinalServer() || request == null) {
             return null;
         }
-        normalizeModelNameIfSlashSeparated(request);
-        ILlmAdapter target = LlmManager.getInstance().getAdapter(request.getModel());
-        if (target == null || isLandingAdapter(target)) {
+        ILlmAdapter target = BringYourOwnKeyRouter.upstream(request.getModel());
+        if (target == null || !(target instanceof ModelService)) {
             throw new RRException(LLMErrorConstants.NO_AVAILABLE_MODEL,
                     "{\"error\":\"No configured upstream for model: " + request.getModel() + ".\"}");
         }
 
         // A first-hop key must not override the target provider's configured key.
         request.setSelectedBackendApiKey(null);
+        request.setUseCallerProvidedApiKey(null);
+        request.setModel(((ModelService) target).getModel());
         return target;
     }
 
-    private boolean isLandingAdapter(ILlmAdapter adapter) {
-        if (adapter instanceof ProxyLlmAdapter) {
-            adapter = ((ProxyLlmAdapter) adapter).getLlmAdapter();
-        }
-        return adapter instanceof LandingAdapter;
-    }
-
-    /**
-     * If model is like {@code Alibaba/qwen3-max}, keep only the part after the slash ({@code qwen3-max}).
-     */
-    private void normalizeModelNameIfSlashSeparated(ChatCompletionRequest chatCompletionRequest) {
-        if (chatCompletionRequest == null || chatCompletionRequest.getModel() == null) {
-            return;
-        }
-        String model = chatCompletionRequest.getModel().trim();
-        int slash = model.indexOf('/');
-        if (slash >= 0 && slash < model.length() - 1) {
-            String after = model.substring(slash + 1).trim();
-            if (!after.isEmpty()) {
-                chatCompletionRequest.setModel(after);
-            }
-        }
-    }
-
     private boolean isFinalServer() {
-        String baseUrl = ConfigUtil.getBaseUrl();
-        return baseUrl != null && !baseUrl.trim().isEmpty() && getApiAddress().startsWith(baseUrl);
+        HttpUrl destination = HttpUrl.parse(ConfigUtil.normalizeCascadeApiAddress(getApiAddress()));
+        return destination != null && (sameService(destination, ConfigUtil.getBaseUrl())
+                || sameService(destination, ConfigUtil.APP_CONTAINER_URL));
+    }
+
+    private static boolean sameService(HttpUrl destination, String address) {
+        if (address == null || address.trim().isEmpty()) {
+            return false;
+        }
+        HttpUrl local = HttpUrl.parse(ConfigUtil.normalizeCascadeApiAddress(address));
+        if (local == null || !destination.scheme().equals(local.scheme()) || destination.port() != local.port()
+                || !destination.encodedPath().equals(local.encodedPath())) {
+            return false;
+        }
+        return destination.host().equals(local.host()) || (loopback(destination.host()) && loopback(local.host()));
+    }
+
+    private static boolean loopback(String host) {
+        return "localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host);
     }
 
     @Override
@@ -117,11 +112,6 @@ public class LandingAdapter extends OpenAIStandardAdapter {
             apiAddress = DEFAULT_BASE_URL + "/v1/chat/completions";
         }
         return apiAddress;
-    }
-
-    @Override
-    public void setApiAddress(String apiAddress) {
-        this.apiAddress = apiAddress;
     }
 
     @Override

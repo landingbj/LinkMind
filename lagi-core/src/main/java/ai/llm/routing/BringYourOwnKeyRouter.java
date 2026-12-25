@@ -1,296 +1,333 @@
 package ai.llm.routing;
 
-import ai.llm.adapter.ILlmAdapter;
-import ai.llm.adapter.impl.BaichuanAdapter;
-import ai.llm.adapter.impl.DeepSeekAdapter;
-import ai.llm.adapter.impl.DoubaoAdapter;
-import ai.llm.adapter.impl.ErnieAdapter;
-import ai.llm.adapter.impl.LandingAdapter;
-import ai.llm.adapter.impl.MiniMaxAdapter;
-import ai.llm.adapter.impl.MoonshotAdapter;
-import ai.llm.adapter.impl.ProxyLlmAdapter;
-import ai.llm.adapter.impl.QwenAdapter;
-import ai.llm.adapter.impl.QwenCompatibleAdapter;
-import ai.llm.adapter.impl.StepFunAdapter;
-import ai.llm.adapter.impl.XiaoMiAdapter;
-import ai.llm.adapter.impl.ZhipuAdapter;
 import ai.common.ModelService;
+import ai.llm.adapter.ILlmAdapter;
+import ai.llm.adapter.impl.LandingAdapter;
+import ai.llm.adapter.impl.ProxyLlmAdapter;
 import ai.manager.LlmManager;
 import cn.hutool.core.util.StrUtil;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * Decides whether an inbound API key can be used as a one-request upstream
- * credential. Routing is intentionally model-led: a prefixed model such as
- * {@code Alibaba/qwen-plus} is registered to Landing, while {@code qwen-plus}
- * is registered to the Alibaba direct adapter. API-key text never selects the
- * provider because most providers issue generic {@code sk-...} keys.
+ * Builds a deterministic, configuration-led model catalogue for the three
+ * inbound credential paths. Provider prefixes are part of the public model
+ * identity: {@code OpenAI/gpt-4o} and {@code OpenAICompatible/gpt-4o} never
+ * collapse into one route merely because their native model strings match.
  */
 public final class BringYourOwnKeyRouter {
+    public enum Scope { LOCAL, CLOUD, UPSTREAM }
 
     private BringYourOwnKeyRouter() {
     }
 
-    public static Decision resolve(String model, String apiKey) {
-        ILlmAdapter adapter = model == null ? null : LlmManager.getInstance().getAdapter(model);
-        return resolve(model, apiKey, adapter);
+    /** The public ID of a configured non-Landing model. */
+    public static String publicId(ModelService service, String model) {
+        if (!(service instanceof ILlmAdapter) || StrUtil.isBlank(service.getType())
+                || isLandingAdapter((ILlmAdapter) service)) {
+            return model;
+        }
+        return service.getType().trim() + "/" + model;
     }
 
     /**
-     * A configured cloud model belongs to LinkMind SaaS and must never treat
-     * the caller's credential as an upstream provider credential.
+     * Ordered model catalogue used for discovery and routing. Entries are
+     * already registered chat models, so disabled or non-chat configuration
+     * does not become reachable simply by providing a caller key.
      */
-    public static boolean isConfiguredCloudModel(String model) {
-        return !StrUtil.isBlank(model) && configuredCloudModels(null).contains(model);
+    public static Map<String, ILlmAdapter> routes(Scope scope, String cloudBackend) {
+        Map<String, ILlmAdapter> result = new LinkedHashMap<String, ILlmAdapter>();
+        for (ILlmAdapter adapter : LlmManager.getInstance().getAllAdapters()) {
+            if (!(adapter instanceof ModelService)) {
+                continue;
+            }
+            ModelService service = (ModelService) adapter;
+            if (Boolean.FALSE.equals(service.getEnable()) || StrUtil.isBlank(service.getModel())) {
+                continue;
+            }
+            boolean cloud = isLandingAdapter(adapter);
+            if (cloud && StrUtil.isNotBlank(cloudBackend)
+                    && !cloudBackend.trim().equals(service.getBackend())) {
+                continue;
+            }
+            if (scope == Scope.CLOUD && !cloud) {
+                continue;
+            }
+            if (scope == Scope.UPSTREAM && cloud) {
+                continue;
+            }
+            // An lmk_ caller may use only a box-owned upstream credential or
+            // a Landing route for which this box owns a cloud SaaS key.  Do
+            // not advertise configured-but-unusable provider entries merely
+            // because a normal BYOK caller could use them.
+            if (scope == Scope.LOCAL && configuredKey(service) == null) {
+                continue;
+            }
+            String id = publicId(service, service.getModel());
+            ILlmAdapter existing = result.putIfAbsent(id, adapter);
+            // Local private providers deliberately beat a same-name cloud
+            // alias. The provider-qualified ID remains available either way.
+            if (scope == Scope.LOCAL && existing != null
+                    && isLandingAdapter(existing) && !cloud) {
+                result.put(id, adapter);
+            }
+        }
+        return result;
+    }
+
+    /** Returns the configured upstream adapter for a provider-qualified ID. */
+    public static ILlmAdapter upstream(String model) {
+        Route route = findRoute(routes(Scope.UPSTREAM, null), model, false);
+        return route == null ? null : route.adapter;
+    }
+
+    /** Cloud catalogue exposed to a SaaS key. */
+    public static Set<String> configuredCloudModels(String cloudBackend) {
+        return withUniqueRawAliases(routes(Scope.CLOUD, cloudBackend));
+    }
+
+    /** Direct-provider catalogue exposed to a caller-owned vendor key. */
+    public static Set<String> configuredDirectModels() {
+        return withUniqueRawAliases(routes(Scope.UPSTREAM, null));
+    }
+
+    /** Legacy unauthenticated discovery view, with safe unique raw aliases. */
+    public static Set<String> configuredModels() {
+        Map<String, ILlmAdapter> all = new LinkedHashMap<String, ILlmAdapter>();
+        all.putAll(routes(Scope.CLOUD, null));
+        all.putAll(routes(Scope.UPSTREAM, null));
+        return withUniqueRawAliases(all);
+    }
+
+    /** Model view for an lmk_ key: local providers plus configured cloud fallbacks. */
+    public static Set<String> configuredLocalKeyModels(String cloudBackend) {
+        Map<String, ILlmAdapter> all = new LinkedHashMap<String, ILlmAdapter>();
+        all.putAll(routes(Scope.LOCAL, cloudBackend));
+        return withUniqueRawAliases(all);
     }
 
     /**
-     * Finds the cloud-model alias for an unprefixed direct model. For example,
-     * with both models configured, {@code qwen-plus} resolves to
-     * {@code Alibaba/qwen-plus}. The alias is configuration-driven rather than
-     * hard-coded so the public cloud catalogue remains the source of truth.
+     * Resolves an unprefixed legacy cloud name or a provider-qualified cloud
+     * ID. An unprefixed duplicate is intentionally rejected rather than sent
+     * to an arbitrary platform.
      */
     public static String resolveCloudModelAlias(String model) {
         return resolveCloudModelAlias(model, null);
     }
 
-    /**
-     * Same as {@link #resolveCloudModelAlias(String)}, constrained to the
-     * configured cloud backend when one is supplied. This prevents a box with
-     * more than one Landing-compatible backend from accidentally using the
-     * wrong account or endpoint.
-     */
     public static String resolveCloudModelAlias(String model, String cloudBackend) {
-        if (StrUtil.isBlank(model) || model.indexOf('/') >= 0) {
-            return null;
-        }
-        for (ILlmAdapter adapter : LlmManager.getInstance().getAllAdapters()) {
-            if (!(adapter instanceof ModelService) || !isConfiguredLandingAdapter(adapter, cloudBackend)) {
-                continue;
-            }
-            String cloudModel = ((ModelService) adapter).getModel();
-            if (StrUtil.isBlank(cloudModel)) {
-                continue;
-            }
-            int slash = cloudModel.indexOf('/');
-            if (slash > 0 && slash < cloudModel.length() - 1
-                    && model.equals(cloudModel.substring(slash + 1))) {
-                return cloudModel;
-            }
-        }
-        return null;
+        Route route = findRoute(routes(Scope.CLOUD, cloudBackend), model, true);
+        return route == null ? null : route.publicId;
     }
 
-    /**
-     * Returns the configured box-to-cloud credential for a Landing model.
-     * This is used exclusively for local {@code lmk_} requests; a caller's
-     * local key must never become the credential sent to the cloud service.
-     */
+    /** Returns the configured box-to-cloud SaaS key for the selected cloud model. */
     public static String resolveConfiguredCloudApiKey(String cloudModel) {
         return resolveConfiguredCloudApiKey(cloudModel, null);
     }
 
-    /** Returns the cloud credential only from the requested configured backend. */
     public static String resolveConfiguredCloudApiKey(String cloudModel, String cloudBackend) {
-        ILlmAdapter adapter = cloudModel == null ? null : LlmManager.getInstance().getAdapter(cloudModel);
-        if (!(adapter instanceof ModelService) || !isConfiguredLandingAdapter(adapter, cloudBackend)) {
+        Route route = findRoute(routes(Scope.CLOUD, cloudBackend), cloudModel, false);
+        return route == null ? null : configuredKey((ModelService) route.adapter);
+    }
+
+    /**
+     * Returns the native configured model for a local-provider route only
+     * when the box actually owns a usable provider credential.
+     */
+    public static String resolveConfiguredDirectModel(String model) {
+        Route route = findRoute(routes(Scope.UPSTREAM, null), model, true);
+        if (route == null || configuredKey((ModelService) route.adapter) == null) {
             return null;
         }
-        ModelService modelService = (ModelService) adapter;
-        String apiKey = usableConfiguredKey(modelService.getApiKey());
-        if (apiKey != null) {
-            return apiKey;
+        return route.nativeModel;
+    }
+
+    public static boolean hasConfiguredDirectBackend(String model) {
+        return resolveConfiguredDirectModel(model) != null;
+    }
+
+    /**
+     * A provider-qualified cloud alias belongs to LinkMind SaaS and must not
+     * be reinterpreted as an upstream BYOK model.
+     */
+    public static boolean isConfiguredCloudModel(String model) {
+        if (StrUtil.isBlank(model)) {
+            return false;
         }
-        if (modelService.getApiKeys() != null) {
-            for (String candidate : modelService.getApiKeys()) {
-                apiKey = usableConfiguredKey(candidate);
-                if (apiKey != null) {
-                    return apiKey;
+        Route route = findRoute(routes(Scope.CLOUD, null), model, false);
+        return route != null && (model.indexOf('/') >= 0 || model.equals(route.publicId));
+    }
+
+    public static Decision resolve(String model, String apiKey) {
+        if (StrUtil.isBlank(model) || StrUtil.isBlank(apiKey)) {
+            return Decision.notApplicable();
+        }
+        // SaaS-key admission happens before this method in LlmApiServlet.
+        // Therefore a configured Landing alias must not reserve the same
+        // Provider/model from a caller-owned vendor key: the first migration
+        // step (BYOK) remains usable while the second (SaaS) is enabled.
+        Route route = findRoute(routes(Scope.UPSTREAM, null), model, true);
+        return route == null ? Decision.notApplicable() : Decision.direct(route.nativeModel, route.publicId);
+    }
+
+    /** Retained for focused adapter unit tests and compatibility callers. */
+    public static Decision resolve(String model, String apiKey, ILlmAdapter adapter) {
+        if (StrUtil.isBlank(model) || StrUtil.isBlank(apiKey) || adapter == null
+                || isConfiguredCloudModel(model) || model.indexOf('/') >= 0
+                || !isDirectProviderAdapter(adapter)) {
+            return Decision.notApplicable();
+        }
+        String nativeModel = adapter instanceof ModelService ? ((ModelService) adapter).getModel() : model;
+        return Decision.direct(StrUtil.isBlank(nativeModel) ? model : nativeModel, model);
+    }
+
+    /** Every enabled non-Landing chat adapter can receive a per-request BYOK. */
+    public static boolean isDirectProviderAdapter(ILlmAdapter adapter) {
+        return adapter instanceof ModelService && !isLandingAdapter(adapter);
+    }
+
+    public static boolean isLandingAdapter(ILlmAdapter adapter) {
+        return unwrap(adapter) instanceof LandingAdapter;
+    }
+
+    /** Returns one usable configured credential without exposing it to callers. */
+    public static String configuredKey(ModelService service) {
+        if (service == null) {
+            return null;
+        }
+        if (hasUsableKey(service.getApiKey())) {
+            return service.getApiKey().trim();
+        }
+        if (service.getApiKeys() != null) {
+            for (String key : service.getApiKeys()) {
+                if (hasUsableKey(key)) {
+                    return key.trim();
                 }
             }
         }
         return null;
     }
 
-    /** True only when a direct provider model has a usable configured backend credential. */
-    public static boolean hasConfiguredDirectBackend(String model) {
-        ILlmAdapter adapter = model == null ? null : LlmManager.getInstance().getAdapter(model);
-        if (!(adapter instanceof ModelService) || !isDirectProviderAdapter(adapter)) {
-            return false;
+    public static boolean hasUsableKey(String key) {
+        return StrUtil.isNotBlank(key) && !key.trim().regionMatches(true, 0, "you", 0, 3)
+                && !key.trim().startsWith("${");
+    }
+
+    private static Set<String> withUniqueRawAliases(Map<String, ILlmAdapter> routes) {
+        Set<String> result = new LinkedHashSet<String>(routes.keySet());
+        Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+        for (String id : routes.keySet()) {
+            String raw = rawModel(id);
+            counts.put(raw, counts.containsKey(raw) ? counts.get(raw) + 1 : 1);
         }
-        ModelService modelService = (ModelService) adapter;
-        if (usableConfiguredKey(modelService.getApiKey()) != null) {
-            return true;
-        }
-        if (modelService.getApiKeys() != null) {
-            for (String candidate : modelService.getApiKeys()) {
-                if (usableConfiguredKey(candidate) != null) {
-                    return true;
-                }
+        for (String id : routes.keySet()) {
+            String raw = rawModel(id);
+            if (counts.get(raw) == 1) {
+                result.add(raw);
             }
         }
-        return false;
+        return result;
     }
 
-    /** Cloud catalogue shown to a LinkMind SaaS key. */
-    public static Set<String> configuredCloudModels(String cloudBackend) {
-        Set<String> models = new LinkedHashSet<String>();
-        for (ILlmAdapter adapter : LlmManager.getInstance().getAllAdapters()) {
-            if (!(adapter instanceof ModelService) || !isConfiguredLandingAdapter(adapter, cloudBackend)) {
-                continue;
-            }
-            addModels(models, ((ModelService) adapter).getModel());
-        }
-        return models;
-    }
-
-    /** Direct-provider catalogue shown to a caller using its own provider key. */
-    public static Set<String> configuredDirectModels() {
-        Set<String> models = new LinkedHashSet<String>();
-        for (ILlmAdapter adapter : LlmManager.getInstance().getAllAdapters()) {
-            if (adapter instanceof ModelService && isDirectProviderAdapter(adapter)) {
-                addModels(models, ((ModelService) adapter).getModel());
-            }
-        }
-        return models;
-    }
-
-    /** All enabled registered models, retained for legacy unauthenticated discovery calls. */
-    public static Set<String> configuredModels() {
-        Set<String> models = new LinkedHashSet<String>();
-        for (ILlmAdapter adapter : LlmManager.getInstance().getAllAdapters()) {
-            if (adapter instanceof ModelService && Boolean.TRUE.equals(((ModelService) adapter).getEnable())) {
-                addModels(models, ((ModelService) adapter).getModel());
-            }
-        }
-        return models;
-    }
-
-    /**
-     * Local keys can use directly configured models and the unprefixed names
-     * of cloud models. Direct wins later in the request path.
-     */
-    public static Set<String> configuredLocalKeyModels(String cloudBackend) {
-        Set<String> models = configuredDirectModels();
-        for (String cloudModel : configuredCloudModels(cloudBackend)) {
-            int slash = cloudModel.indexOf('/');
-            if (slash > 0 && slash < cloudModel.length() - 1) {
-                models.add(cloudModel.substring(slash + 1));
-            }
-        }
-        return models;
-    }
-
-    /**
-     * Visible for unit tests. The adapter is the model selected by the normal
-     * LinkMind routing table, not an adapter selected from the API-key format.
-     */
-    public static Decision resolve(String model, String apiKey, ILlmAdapter adapter) {
-        if (StrUtil.isBlank(model) || StrUtil.isBlank(apiKey) || adapter == null
-                || isConfiguredCloudModel(model) || model.indexOf('/') >= 0) {
-            return Decision.notApplicable();
-        }
-
-        return isDirectProviderAdapter(adapter) ? Decision.direct() : Decision.notApplicable();
-    }
-
-    /**
-     * Whether this adapter can accept a caller-owned provider credential.
-     * Box configurations intentionally omit customer provider keys, so these
-     * adapters must still be registered for the stage-1 BYOK route.
-     */
-    public static boolean isDirectProviderAdapter(ILlmAdapter adapter) {
-        ILlmAdapter target = adapter;
-        if (target instanceof ProxyLlmAdapter) {
-            target = ((ProxyLlmAdapter) target).getLlmAdapter();
-        }
-        if (target instanceof QwenCompatibleAdapter || target instanceof QwenAdapter) {
-            return true;
-        }
-        if (target instanceof DeepSeekAdapter) {
-            return true;
-        }
-        if (target instanceof ErnieAdapter) {
-            return true;
-        }
-        if (target instanceof ZhipuAdapter) {
-            return true;
-        }
-        if (target instanceof MoonshotAdapter) {
-            return true;
-        }
-        if (target instanceof DoubaoAdapter) {
-            return true;
-        }
-        if (target instanceof MiniMaxAdapter) {
-            return true;
-        }
-        if (target instanceof XiaoMiAdapter) {
-            return true;
-        }
-        if (target instanceof BaichuanAdapter) {
-            return true;
-        }
-        if (target instanceof StepFunAdapter) {
-            return true;
-        }
-        return false;
-    }
-
-    private static boolean isLandingAdapter(ILlmAdapter adapter) {
-        ILlmAdapter target = adapter;
-        if (target instanceof ProxyLlmAdapter) {
-            target = ((ProxyLlmAdapter) target).getLlmAdapter();
-        }
-        return target instanceof LandingAdapter;
-    }
-
-    private static boolean isConfiguredLandingAdapter(ILlmAdapter adapter, String cloudBackend) {
-        if (!isLandingAdapter(adapter) || StrUtil.isBlank(cloudBackend)) {
-            return isLandingAdapter(adapter);
-        }
-        return adapter instanceof ModelService
-                && cloudBackend.trim().equals(((ModelService) adapter).getBackend());
-    }
-
-    private static void addModels(Set<String> target, String configuredModels) {
-        if (StrUtil.isBlank(configuredModels)) {
-            return;
-        }
-        for (String model : configuredModels.split(",")) {
-            if (!StrUtil.isBlank(model)) {
-                target.add(model.trim());
-            }
-        }
-    }
-
-    private static String usableConfiguredKey(String value) {
-        if (StrUtil.isBlank(value)) {
+    private static Route findRoute(Map<String, ILlmAdapter> routes, String model, boolean allowRawAlias) {
+        if (StrUtil.isBlank(model)) {
             return null;
         }
-        String normalized = value.trim();
-        return normalized.startsWith("your-") ? null : normalized;
+        String requested = model.trim();
+        for (Map.Entry<String, ILlmAdapter> entry : routes.entrySet()) {
+            if (entry.getKey().equals(requested)) {
+                return new Route(entry.getKey(), nativeModel(entry.getValue()), entry.getValue());
+            }
+        }
+        int slash = requested.indexOf('/');
+        if (slash >= 0) {
+            // Provider case is cosmetic; the native model ID is not.
+            for (Map.Entry<String, ILlmAdapter> entry : routes.entrySet()) {
+                String id = entry.getKey();
+                int idSlash = id.indexOf('/');
+                if (idSlash == slash && id.regionMatches(true, 0, requested, 0, slash)
+                        && id.substring(slash).equals(requested.substring(slash))) {
+                    return new Route(id, nativeModel(entry.getValue()), entry.getValue());
+                }
+            }
+            return null;
+        }
+        if (!allowRawAlias) {
+            return null;
+        }
+        Route matched = null;
+        for (Map.Entry<String, ILlmAdapter> entry : routes.entrySet()) {
+            if (!requested.equals(rawModel(entry.getKey()))) {
+                continue;
+            }
+            Route candidate = new Route(entry.getKey(), nativeModel(entry.getValue()), entry.getValue());
+            if (matched != null && !matched.publicId.equals(candidate.publicId)) {
+                return null;
+            }
+            matched = candidate;
+        }
+        return matched;
+    }
+
+    private static String rawModel(String publicId) {
+        int slash = publicId.indexOf('/');
+        return slash >= 0 ? publicId.substring(slash + 1) : publicId;
+    }
+
+    private static String nativeModel(ILlmAdapter adapter) {
+        return adapter instanceof ModelService ? ((ModelService) adapter).getModel() : null;
+    }
+
+    private static ILlmAdapter unwrap(ILlmAdapter adapter) {
+        return adapter instanceof ProxyLlmAdapter ? ((ProxyLlmAdapter) adapter).getLlmAdapter() : adapter;
+    }
+
+    private static final class Route {
+        private final String publicId;
+        private final String nativeModel;
+        private final ILlmAdapter adapter;
+
+        private Route(String publicId, String nativeModel, ILlmAdapter adapter) {
+            this.publicId = publicId;
+            this.nativeModel = nativeModel;
+            this.adapter = adapter;
+        }
     }
 
     public static final class Decision {
         private final boolean direct;
-        private Decision(boolean direct) {
+        private final String resolvedModel;
+        private final String publicModel;
+
+        private Decision(boolean direct, String resolvedModel, String publicModel) {
             this.direct = direct;
+            this.resolvedModel = resolvedModel;
+            this.publicModel = publicModel;
         }
 
-        private static Decision direct() {
-            return new Decision(true);
+        private static Decision direct(String resolvedModel, String publicModel) {
+            return new Decision(true, resolvedModel, publicModel);
         }
 
         public static Decision notApplicable() {
-            return new Decision(false);
+            return new Decision(false, null, null);
         }
 
         public boolean isDirect() {
             return direct;
         }
 
+        /** Native model ID understood by the selected configured adapter. */
+        public String getResolvedModel() {
+            return resolvedModel;
+        }
+
+        /** Provider-qualified configured ID selected for the request. */
+        public String getPublicModel() {
+            return publicModel;
+        }
     }
 }

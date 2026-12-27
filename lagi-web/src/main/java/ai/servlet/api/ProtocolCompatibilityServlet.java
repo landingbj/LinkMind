@@ -72,6 +72,7 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             ProtocolResponseWrapper wrapper = new ProtocolResponseWrapper(resp, protocol, request,
                     CODEC, owner, stream);
             executeCompletion(req, wrapper, request);
+            wrapper.finishIfPending();
         } catch (ProtocolCompatibilityCodec.ProtocolException e) {
             writeProtocolError(resp, protocol, e.getStatus(), e.getType(), e.getMessage());
         } catch (Exception e) {
@@ -149,7 +150,7 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
         }
     }
 
-    private static final class ProtocolResponseWrapper extends HttpServletResponseWrapper {
+    static final class ProtocolResponseWrapper extends HttpServletResponseWrapper {
         private final HttpServletResponse target;
         private final ProtocolCompatibilityCodec.Protocol protocol;
         private final ChatCompletionRequest request;
@@ -159,18 +160,19 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
         private final StringBuilder body = new StringBuilder();
         private final StringBuilder sseBuffer = new StringBuilder();
         private final ProtocolCompatibilityCodec.StreamTranslator translator;
-        private final PrintWriter targetWriter;
         private final PrintWriter writer;
+        private PrintWriter targetWriter;
         private int status = HttpServletResponse.SC_OK;
+        private boolean emitted;
         private boolean closed;
         private boolean historySaved;
 
-        private ProtocolResponseWrapper(HttpServletResponse target,
-                                        ProtocolCompatibilityCodec.Protocol protocol,
-                                        ChatCompletionRequest request,
-                                        ProtocolCompatibilityCodec codec,
-                                        String owner,
-                                        boolean stream) throws IOException {
+        ProtocolResponseWrapper(HttpServletResponse target,
+                                ProtocolCompatibilityCodec.Protocol protocol,
+                                ChatCompletionRequest request,
+                                ProtocolCompatibilityCodec codec,
+                                String owner,
+                                boolean stream) throws IOException {
             super(target);
             this.target = target;
             this.protocol = protocol;
@@ -179,7 +181,6 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             this.owner = owner;
             this.stream = stream;
             this.translator = stream ? codec.newStreamTranslator(protocol, request.getModel()) : null;
-            this.targetWriter = target.getWriter();
             this.writer = new PrintWriter(new Writer() {
                 @Override
                 public void write(char[] cbuf, int off, int len) throws IOException {
@@ -196,6 +197,27 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
                     flushInternal(true);
                 }
             }, true);
+        }
+
+        /**
+         * Ensures a synchronous non-streaming response (or a pre-stream HTTP error)
+         * is flushed and closed once even if an internal handler omitted {@code close()}.
+         * Active 2xx streams stay open for asynchronous chunks until closed.
+         */
+        synchronized void finishIfPending() throws IOException {
+            if (closed) {
+                return;
+            }
+            if (!stream || (status >= HttpServletResponse.SC_BAD_REQUEST && !emitted)) {
+                flushInternal(true);
+            }
+        }
+
+        private PrintWriter targetWriter() throws IOException {
+            if (targetWriter == null) {
+                targetWriter = target.getWriter();
+            }
+            return targetWriter;
         }
 
         @Override
@@ -245,7 +267,7 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             if (closed || value == null || value.isEmpty()) {
                 return;
             }
-            if (!stream) {
+            if (!stream || (status >= HttpServletResponse.SC_BAD_REQUEST && !emitted)) {
                 body.append(value);
                 return;
             }
@@ -257,28 +279,32 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             if (closed) {
                 return;
             }
-            if (!stream && status >= HttpServletResponse.SC_BAD_REQUEST) {
+            if (!stream || (status >= HttpServletResponse.SC_BAD_REQUEST && !emitted)) {
+                if (!finish) {
+                    return;
+                }
                 emitNonStreamingResponse();
-                targetWriter.flush();
+                emitted = true;
+                closed = true;
+                PrintWriter out = targetWriter();
+                out.flush();
+                out.close();
                 return;
             }
-            if (stream) {
-                emitCompleteSseFrames();
-                if (finish) {
-                    if (sseBuffer.length() > 0) {
-                        emitSseFrame(sseBuffer.toString());
-                        sseBuffer.setLength(0);
-                    }
-                    writeEvents(translator.finish());
-                    saveStreamingHistory();
+            emitCompleteSseFrames();
+            if (finish) {
+                if (sseBuffer.length() > 0) {
+                    emitSseFrame(sseBuffer.toString());
+                    sseBuffer.setLength(0);
                 }
-            } else if (finish) {
-                emitNonStreamingResponse();
+                writeEvents(translator.finish());
+                saveStreamingHistory();
             }
-            targetWriter.flush();
+            PrintWriter out = targetWriter();
+            out.flush();
             if (finish) {
                 closed = true;
-                targetWriter.close();
+                out.close();
             }
         }
 
@@ -321,60 +347,162 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             }
         }
 
-        private void writeEvents(List<String> events) {
+        private void writeEvents(List<String> events) throws IOException {
+            if (events == null || events.isEmpty()) {
+                return;
+            }
+            PrintWriter out = targetWriter();
             for (String event : events) {
-                targetWriter.print(event);
+                out.print(event);
+                emitted = true;
             }
         }
 
         private void emitNonStreamingResponse() throws IOException {
             int httpStatus = status >= 400 && status < 600 ? status : HttpServletResponse.SC_OK;
             target.setStatus(httpStatus);
+            target.setContentType("application/json;charset=utf-8");
+            String rawPayload = unwrapErrorPayload(body.toString(), httpStatus);
             try {
-                JsonNode node = MAPPER.readTree(body.toString());
+                JsonNode node = rawPayload.isEmpty() ? null : MAPPER.readTree(rawPayload);
                 if (httpStatus >= HttpServletResponse.SC_BAD_REQUEST) {
-                    writeErrorFromInternalBody(node);
+                    writeErrorFromInternalBody(node, rawPayload, httpStatus);
                     return;
                 }
                 if (node == null || !node.has("choices")) {
-                    writeErrorFromInternalBody(node);
+                    writeErrorFromInternalBody(node, rawPayload, httpStatus);
                     return;
                 }
                 ChatCompletionResult result = MAPPER.treeToValue(node, ChatCompletionResult.class);
                 if (protocol == ProtocolCompatibilityCodec.Protocol.ANTHROPIC) {
-                    targetWriter.print(codec.toAnthropicResponse(result, request.getModel()).toString());
+                    targetWriter().print(codec.toAnthropicResponse(result, request.getModel()).toString());
                 } else {
                     String responseId = ProtocolCompatibilityCodec.newProtocolId("resp");
-                    targetWriter.print(codec.toResponsesResponse(result, request.getModel(), responseId).toString());
+                    targetWriter().print(codec.toResponsesResponse(result, request.getModel(), responseId).toString());
                     saveResponsesHistory(responseId, codec.appendAssistantMessage(request.getMessages(), result));
                 }
             } catch (Exception e) {
-                writeProtocolError("api_error", "LinkMind returned an invalid model response");
+                if (httpStatus >= HttpServletResponse.SC_BAD_REQUEST) {
+                    String message = rawPayload.isEmpty() ? "LinkMind request failed" : rawPayload;
+                    writeProtocolError(defaultErrorType(httpStatus), message);
+                } else {
+                    writeProtocolError("api_error", "LinkMind returned an invalid model response");
+                }
             }
         }
 
-        private void writeErrorFromInternalBody(JsonNode node) {
+        /**
+         * Streaming pre-flight errors (e.g. 401/404 from routing) may arrive framed
+         * as {@code data: {...}\n\ndata: [DONE]\n\n}. Extract the first JSON frame
+         * before converting to a single protocol-native JSON error response.
+         */
+        private String unwrapErrorPayload(String raw, int httpStatus) {
+            if (raw == null) {
+                return "";
+            }
+            String trimmed = raw.trim();
+            if (httpStatus < HttpServletResponse.SC_BAD_REQUEST || !trimmed.startsWith("data:")) {
+                return trimmed;
+            }
+            StringBuilder firstFrame = new StringBuilder();
+            String[] lines = trimmed.replace("\r\n", "\n").split("\n");
+            for (String line : lines) {
+                if (line.trim().isEmpty()) {
+                    if (firstFrame.length() > 0) {
+                        break;
+                    }
+                    continue;
+                }
+                if (line.startsWith("data:")) {
+                    String data = line.substring(5).trim();
+                    if ("[DONE]".equals(data)) {
+                        break;
+                    }
+                    if (firstFrame.length() > 0) {
+                        firstFrame.append('\n');
+                    }
+                    firstFrame.append(data);
+                }
+            }
+            return firstFrame.length() > 0 ? firstFrame.toString() : trimmed;
+        }
+
+        private void writeErrorFromInternalBody(JsonNode node, String rawPayload, int httpStatus) throws IOException {
             String message = "LinkMind request failed";
-            String type = "api_error";
+            String type = defaultErrorType(httpStatus);
             if (node != null && node.has("error")) {
                 JsonNode error = node.get("error");
                 message = error.isTextual() ? error.asText() : error.path("message").asText(message);
                 if (!error.isTextual()) {
-                    type = error.path("type").asText(type);
+                    String explicitType = error.path("type").asText("");
+                    if (!explicitType.isEmpty()) {
+                        type = explicitType;
+                    }
                 }
+            } else if (node != null) {
+                String choiceMessage = extractChoiceErrorContent(node);
+                if (choiceMessage != null) {
+                    message = choiceMessage;
+                }
+            } else if (rawPayload != null && !rawPayload.isEmpty()) {
+                message = rawPayload;
             }
             writeProtocolError(type, message);
         }
 
-        private void writeProtocolError(String type, String message) {
+        private String extractChoiceErrorContent(JsonNode node) {
+            JsonNode choices = node.get("choices");
+            if (choices == null || !choices.isArray() || choices.size() == 0) {
+                return null;
+            }
+            JsonNode first = choices.get(0);
+            String content = first.path("message").path("content").asText("");
+            if (content.isEmpty()) {
+                content = first.path("delta").path("content").asText("");
+            }
+            if (content.trim().isEmpty()) {
+                return null;
+            }
+            int marker = content.indexOf("Error message:");
+            if (marker >= 0) {
+                String tail = content.substring(marker + "Error message:".length()).trim();
+                int newline = tail.indexOf('\n');
+                String line = (newline >= 0 ? tail.substring(0, newline) : tail).trim();
+                if (!line.isEmpty()) {
+                    return line;
+                }
+            }
+            return content.trim();
+        }
+
+        private String defaultErrorType(int httpStatus) {
+            if (httpStatus == HttpServletResponse.SC_BAD_REQUEST) {
+                return "invalid_request_error";
+            }
+            if (httpStatus == HttpServletResponse.SC_UNAUTHORIZED) {
+                return "authentication_error";
+            }
+            if (httpStatus == HttpServletResponse.SC_FORBIDDEN) {
+                return "permission_error";
+            }
+            if (httpStatus == HttpServletResponse.SC_NOT_FOUND) {
+                return "not_found_error";
+            }
+            if (httpStatus == 429) {
+                return "rate_limit_error";
+            }
+            return "api_error";
+        }
+
+        private void writeProtocolError(String type, String message) throws IOException {
             ObjectNode error = codec.error(type, message);
             if (protocol == ProtocolCompatibilityCodec.Protocol.ANTHROPIC) {
                 ObjectNode root = MAPPER.createObjectNode();
                 root.put("type", "error");
                 root.set("error", error.get("error"));
-                targetWriter.print(root.toString());
+                targetWriter().print(root.toString());
             } else {
-                targetWriter.print(error.toString());
+                targetWriter().print(error.toString());
             }
         }
 

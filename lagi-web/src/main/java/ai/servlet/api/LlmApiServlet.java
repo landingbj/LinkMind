@@ -853,6 +853,7 @@ public class LlmApiServlet extends BaseServlet {
             chatCompletionRequest.setSelectedBackendApiKey(apiKey);
             chatCompletionRequest.setUseCallerProvidedApiKey(true);
             chatCompletionRequest.setRouteSource("cloud_saas");
+            return true;
         }
 
         BringYourOwnKeyRouter.Decision byok = localKey == null

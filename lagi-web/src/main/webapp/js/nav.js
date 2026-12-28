@@ -1945,51 +1945,70 @@ function getModeList(type) {
 
 function loadLlmCatalog(preferenceModels) {
     return new Promise(function (resolve) {
-        $.ajax({
-            type: 'GET',
-            dataType: 'json',
-            url: 'v1/models',
-            success: function (response) {
-                const catalog = response && Array.isArray(response.data) ? response.data : [];
-                if (catalog.length === 0) {
-                    resolve(preferenceModels);
-                    return;
-                }
-
-                const configuredById = new Map();
-                preferenceModels.models.forEach(function (modelInfo) {
-                    if (modelInfo && typeof modelInfo.model === 'string') {
-                        configuredById.set(modelInfo.model, modelInfo);
-                    }
-                });
-
-                const models = [];
-                catalog.forEach(function (catalogModel) {
-                    const modelId = catalogModel && catalogModel.id;
-                    if (!modelId || configuredById.has(modelId)) {
+        // /v1/models is intentionally key-aware: a SaaS key receives the
+        // Landing catalogue, including provider-prefixed Qwen and DeepSeek
+        // models.  The chat page already has a safe accessor that retrieves
+        // the current user's Landing key without exposing it in the DOM.
+        // Keep the configured preference list as the no-key/error fallback
+        // so a local BYOK setup remains usable.
+        const loadCatalog = function (headers) {
+            $.ajax({
+                type: 'GET',
+                dataType: 'json',
+                url: 'v1/models',
+                headers: headers || {},
+                success: function (response) {
+                    const catalog = response && Array.isArray(response.data) ? response.data : [];
+                    if (catalog.length === 0) {
+                        resolve(preferenceModels);
                         return;
                     }
-                    models.push({
-                        model: modelId,
-                        enabled: true,
-                        company: '',
-                        description: ''
-                    });
-                });
 
-                // Keep explicitly configured aliases and any saved selection
-                // even if the catalog endpoint is temporarily incomplete.
-                configuredById.forEach(function (modelInfo) {
-                    models.push(modelInfo);
-                });
-                resolve({
-                    models: models,
-                    consoleDefaultModel: preferenceModels.consoleDefaultModel
-                });
-            },
-            error: function () {
-                resolve(preferenceModels);
-            }
+                    const configuredById = new Map();
+                    preferenceModels.models.forEach(function (modelInfo) {
+                        if (modelInfo && typeof modelInfo.model === 'string') {
+                            configuredById.set(modelInfo.model, modelInfo);
+                        }
+                    });
+
+                    const models = [];
+                    catalog.forEach(function (catalogModel) {
+                        const modelId = catalogModel && catalogModel.id;
+                        if (!modelId || configuredById.has(modelId)) {
+                            return;
+                        }
+                        models.push({
+                            model: modelId,
+                            enabled: true,
+                            company: '',
+                            description: ''
+                        });
+                    });
+
+                    // Keep explicitly configured aliases and any saved selection
+                    // even if the catalog endpoint is temporarily incomplete.
+                    configuredById.forEach(function (modelInfo) {
+                        models.push(modelInfo);
+                    });
+                    resolve({
+                        models: models,
+                        consoleDefaultModel: preferenceModels.consoleDefaultModel
+                    });
+                },
+                error: function () {
+                    resolve(preferenceModels);
+                }
+            });
+        };
+
+        if (typeof window.fetchLandingApiKeyForChat !== 'function') {
+            loadCatalog({});
+            return;
+        }
+        window.fetchLandingApiKeyForChat().then(function (key) {
+            loadCatalog(key ? { Authorization: 'Bearer ' + key } : {});
+        }).catch(function () {
+            loadCatalog({});
         });
     });
 }

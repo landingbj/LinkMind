@@ -13,7 +13,9 @@
                 localKeyEnabled: false,
                 localKeyManagementRemote: false,
                 types: [], localRows: [], configRows: [], localError: "", issuedKeys: {},
-                page: 1, pageSize: 10
+                // The key page has no filter panel; 15 rows use the available
+                // workspace without creating an oversized empty area below it.
+                page: 1, pageSize: 15
             };
         }
         return window.__apiKeysPageState;

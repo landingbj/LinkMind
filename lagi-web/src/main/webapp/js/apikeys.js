@@ -12,7 +12,8 @@
                 localApiKeyEditable: true,
                 localKeyEnabled: false,
                 localKeyManagementRemote: false,
-                types: [], localRows: [], configRows: [], localError: "", issuedKeys: {}
+                types: [], localRows: [], configRows: [], localError: "", issuedKeys: {},
+                page: 1, pageSize: 10
             };
         }
         return window.__apiKeysPageState;
@@ -60,9 +61,14 @@
     }
 
     function configRow(item) {
+        var provider = item.provider || "";
         return {
             localKey: false, id: item.id, name: item.name || "", subjectId: item.api_address || item.apiAddress || "",
-            remark: "", provider: item.provider || "", api_key: item.api_key || item.apiKey || "",
+            remark: "", provider: provider, api_key: item.api_key || item.apiKey || "",
+            // Landing keys are validated and charged by SaaS.  The local
+            // status flag is only meaningful for a locally configured
+            // provider key, so do not present it as an enable/disable state.
+            cloudManaged: String(provider).toLowerCase() === "landing",
             status: item.status == null ? 0 : Number(item.status)
         };
     }
@@ -74,27 +80,60 @@
             + '" style="margin-right:12px;color:' + (color || "#6366f1") + ';">' + escapeHtml(label) + "</a>";
     }
 
+    function statusView(row) {
+        if (row.localKey) {
+            return Number(row.status) === 1
+                ? { text: t("有效"), color: "#059669" }
+                : { text: t("已吊销"), color: "#6b7280" };
+        }
+        if (row.cloudManaged) {
+            return { text: t("云端管理"), color: "#2563eb", title: t("由 SaaS 账户、余额和云端 Key 状态决定") };
+        }
+        return Number(row.status) === 1
+            ? { text: t("已启用"), color: "#059669" }
+            : { text: t("未启用"), color: "#6b7280" };
+    }
+
+    function paginationHtml(total, page, pageCount) {
+        if (total <= state().pageSize) return "";
+        var button = "padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#374151;cursor:pointer;font-size:13px;";
+        var disabled = "opacity:.45;cursor:not-allowed;";
+        return '<div id="apiKeysPagination" style="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:14px 0 2px;font-size:13px;color:#6b7280;">'
+            + '<span>' + escapeHtml(t("共 " + total + " 条，第 " + page + "/" + pageCount + " 页")) + "</span>"
+            + '<button type="button" class="api-key-page-link" data-page="' + (page - 1) + '" ' + (page <= 1 ? "disabled" : "") + ' style="' + button + (page <= 1 ? disabled : "") + '">' + escapeHtml(t("上一页")) + "</button>"
+            + '<button type="button" class="api-key-page-link" data-page="' + (page + 1) + '" ' + (page >= pageCount ? "disabled" : "") + ' style="' + button + (page >= pageCount ? disabled : "") + '">' + escapeHtml(t("下一页")) + "</button>"
+            + "</div>";
+    }
+
     function renderRows() {
         var rows = combinedRows();
         if (!rows.length) {
+            $("#apiKeysPagination").remove();
             return '<tr><td colspan="6" style="padding:24px;text-align:center;color:#9ca3af;">'
                 + escapeHtml(state().localError || t("暂无数据")) + "</td></tr>";
         }
-        return rows.map(function(row, index) {
+        var st = state();
+        var pageCount = Math.max(1, Math.ceil(rows.length / st.pageSize));
+        st.page = Math.min(Math.max(1, st.page), pageCount);
+        var offset = (st.page - 1) * st.pageSize;
+        var pageRows = rows.slice(offset, offset + st.pageSize);
+        $("#apiKeysPagination").remove();
+        $("#apiKeysTableWrap").after(paginationHtml(rows.length, st.page, pageCount));
+        return pageRows.map(function(row, index) {
             var local = !!row.localKey;
             var active = Number(row.status) === 1;
-            var status = local ? (active ? t("有效") : t("已吊销")) : (active ? t("已启用") : t("未启用"));
+            var status = statusView(row);
             var actions = [];
             if (local && active) {
-                actions.push(action("api-key-copy-link", index, t("复制")));
-                actions.push(action("local-key-remark-link", index, t("改备注")));
-                actions.push(action("local-key-revoke-link", index, t("吊销"), "#ef4444"));
+                actions.push(action("api-key-copy-link", offset + index, t("复制")));
+                actions.push(action("local-key-remark-link", offset + index, t("改备注")));
+                actions.push(action("local-key-revoke-link", offset + index, t("吊销"), "#ef4444"));
             } else if (!local) {
                 if (String(row.provider).toLowerCase() !== "landing") {
-                    actions.push(action("api-key-toggle-link", index, active ? t("禁用") : t("启用"), active ? "#f59e0b" : "#10b981"));
+                    actions.push(action("api-key-toggle-link", offset + index, active ? t("禁用") : t("启用"), active ? "#f59e0b" : "#10b981"));
                 }
-                actions.push(action("api-key-copy-link", index, t("复制")));
-                actions.push(action("api-key-delete-link", index, t("删除"), "#ef4444"));
+                actions.push(action("api-key-copy-link", offset + index, t("复制")));
+                actions.push(action("api-key-delete-link", offset + index, t("删除"), "#ef4444"));
             }
             var note = row.remark ? '<div style="margin-top:4px;color:#9ca3af;font-size:12px;">'
                 + escapeHtml(row.remark) + "</div>" : "";
@@ -103,7 +142,7 @@
                 + '<td style="' + td + '">' + escapeHtml(row.subjectId || "—") + "</td>"
                 + '<td style="' + td + '">' + escapeHtml(local ? t("本地 Key（LocalKey）") : row.provider || "—") + "</td>"
                 + '<td style="' + td + 'font-family:ui-monospace,Consolas,monospace;">' + escapeHtml(mask(row.api_key)) + "</td>"
-                + '<td style="' + td + 'color:' + (active ? "#059669" : "#6b7280") + ';">' + escapeHtml(status) + "</td>"
+                + '<td title="' + escapeHtml(status.title || "") + '" style="' + td + 'color:' + status.color + ';">' + escapeHtml(status.text) + "</td>"
                 + '<td style="' + td + 'white-space:nowrap;">' + (actions.join("") || "—") + "</td></tr>";
         }).join("");
     }
@@ -138,12 +177,12 @@
         var st = state();
         if (!st.localKeyEnabled) { st.localRows = []; refreshTable(); return; }
         localRequest({ type: "GET", url: "/v1/local-keys", contentType: "application/json;charset=utf-8",
-            success: function(data) { st.localError = ""; st.localRows = Array.isArray(data) ? data.map(localRow) : []; refreshTable(); },
+            success: function(data) { st.localError = ""; st.localRows = Array.isArray(data) ? data.map(localRow) : []; st.page = 1; refreshTable(); },
             error: function(xhr) {
                 st.localRows = [];
                 st.localError = xhr && xhr.status === 403
                     ? t("本地 Key 管理仅限本机回环地址；远程管理请填写 general.local_key.admin_key。") : t("本地 Key 列表不可用。");
-                refreshTable();
+                st.page = 1; refreshTable();
             }
         });
     }
@@ -153,6 +192,7 @@
             success: function(res) {
                 syncMode(res);
                 state().configRows = res && res.status === "success" && Array.isArray(res.data) ? res.data.map(configRow) : [];
+                state().page = 1;
                 refreshTable();
             }, error: function() { state().configRows = []; refreshTable(); }
         });
@@ -301,12 +341,17 @@
         $("#api-keys-container").on("click", ".local-key-remark-link", function() { updateRemark(rowAt(this)); });
         $("#api-keys-container").on("click", ".api-key-delete-link", function() { deleteConfig(rowAt(this)); });
         $("#api-keys-container").on("click", ".api-key-toggle-link", function() { toggleConfig(rowAt(this)); });
+        $("#api-keys-container").on("click", ".api-key-page-link", function() {
+            if (this.disabled) return;
+            var page = Number($(this).data("page"));
+            if (page > 0) { state().page = page; refreshTable(); }
+        });
     }
 
     function renderPage() {
         if (typeof hideBallDiv === "function") hideBallDiv();
         $("#queryBox,#footer-info,#introduces,#topTitle").hide();
-        $("#item-content").show().css({ height: "calc(100vh - 60px)", "overflow-y": "auto" });
+        $("#item-content").show().css({ height: "auto", "overflow-y": "visible" });
         var html = '<div id="api-keys-container" style="padding:20px;min-height:100%;background:#fff;">'
             + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px;"><div><h2 style="margin:0;font-size:28px;font-weight:700;">API 密钥</h2><div style="margin-top:6px;color:#6b7280;font-size:13px;">'
             + escapeHtml(t("管理本机厂商 Key、本地 lmk_ Key，以及登录后的云端 SaaS Key")) + '</div><div id="apiKeysModeHint" style="margin-top:6px;color:#6b7280;font-size:12px;line-height:1.5;"></div></div><button type="button" id="apiKeysCreateBtn" style="padding:10px 18px;border:none;border-radius:8px;background:#6366f1;color:#fff;font-size:14px;cursor:pointer;">'
@@ -314,7 +359,7 @@
             + '<div id="localKeyAdminBar" style="display:none;margin:0 0 12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;color:#475569;">'
             + escapeHtml(t("远程管理本地 Key 时填写管理员密钥：")) + '<input id="localKeyAdminInput" type="password" autocomplete="off" style="margin-left:8px;min-width:240px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:5px;" placeholder="general.local_key.admin_key" /><button id="localKeyRefreshBtn" type="button" style="margin-left:8px;padding:6px 10px;border:0;border-radius:5px;background:#e2e8f0;cursor:pointer;">'
             + escapeHtml(t("刷新本地 Key")) + '</button></div>'
-            + '<div style="border:1px solid #e5e7eb;border-radius:10px;background:#fff;overflow:hidden;"><div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="' + th + '">' + escapeHtml(t("名称")) + '</th><th style="' + th + '">' + escapeHtml(t("标识 / 地址")) + '</th><th style="' + th + '">' + escapeHtml(t("提供商")) + '</th><th style="' + th + '">API 密钥</th><th style="' + th + '">' + escapeHtml(t("状态")) + '</th><th style="' + th + '">' + escapeHtml(t("操作")) + '</th></tr></thead><tbody id="apiKeysTbody"><tr><td colspan="6" style="padding:24px;text-align:center;color:#9ca3af;">' + escapeHtml(t("加载中...")) + '</td></tr></tbody></table></div></div></div>'
+            + '<div id="apiKeysTableWrap" style="border:1px solid #e5e7eb;border-radius:10px;background:#fff;overflow:hidden;"><table style="width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;"><thead><tr><th style="' + th + '">' + escapeHtml(t("名称")) + '</th><th style="' + th + '">' + escapeHtml(t("Key 标识 / 接口地址")) + '</th><th style="' + th + '">' + escapeHtml(t("提供商")) + '</th><th style="' + th + '">API 密钥</th><th style="' + th + '">' + escapeHtml(t("状态")) + '</th><th style="' + th + '">' + escapeHtml(t("操作")) + '</th></tr></thead><tbody id="apiKeysTbody"><tr><td colspan="6" style="padding:24px;text-align:center;color:#9ca3af;">' + escapeHtml(t("加载中...")) + '</td></tr></tbody></table></div>'
             + '<div id="apiKeysCreateMask" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:1200;align-items:center;justify-content:center;"><div style="width:min(560px,92vw);background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;box-shadow:0 10px 30px rgba(15,23,42,.18);"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;"><div style="font-size:20px;font-weight:600;">API Key 配置</div><button type="button" id="apiKeysCloseBtn" style="border:0;background:transparent;font-size:20px;cursor:pointer;">×</button></div><div style="display:grid;gap:10px;">'
             + '<label style="font-size:13px;color:#374151;">provider<select id="apiKeyAddProviderSelect" style="margin-top:6px;width:100%;padding:8px;border:1px solid #d1d5db;border-radius:6px;"><option value="">' + escapeHtml(t("请选择 provider")) + '</option></select></label>'
             + '<label style="font-size:13px;color:#374151;">' + escapeHtml(t("名称")) + '<span style="color:#dc2626;">*</span><input id="apiKeyAddNameInput" type="text" placeholder="' + escapeHtml(t("例如：工作用 Key")) + '" style="margin-top:6px;width:100%;padding:8px;border:1px solid #d1d5db;border-radius:6px;" /></label>'

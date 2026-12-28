@@ -439,30 +439,31 @@ function escapeTokenUsageHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-function formatDayKeyFromMs(ms) {
-    const d = new Date(ms);
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return d.getFullYear() + '-' + m + '-' + day;
-}
-
-function renderTokenUsageChart(rows, start, end) {
-    const chartDom = document.getElementById('tokenUsageChart');
-    const noDataDom = document.getElementById('tokenUsageNoData');
-    const ec = getEcharts();
-    if (!chartDom || !ec) {
-        return;
-    }
-
-    const sumsByDay = {};
+function buildTokenTrendPoints(rows, start, end) {
+    const startDay = formatTokenDateInput(start);
+    const hourly = startDay === formatTokenDateInput(end);
+    const sums = {};
     for (let r = 0; r < rows.length; r++) {
         const ca = pickRowCreatedAt(rows[r]);
         if (!ca) {
             continue;
         }
-        const key = formatDayKeyFromMs(ca);
-        const tt = pickRowTotalTokens(rows[r]);
-        sumsByDay[key] = (sumsByDay[key] || 0) + tt;
+        const date = new Date(ca);
+        const day = formatTokenDateInput(date);
+        if (hourly && day !== startDay) {
+            continue;
+        }
+        const key = hourly ? date.getHours() : day;
+        sums[key] = (sums[key] || 0) + pickRowTotalTokens(rows[r]);
+    }
+
+    if (hourly) {
+        const now = new Date();
+        const today = startDay === formatTokenDateInput(now);
+        return Array.from({ length: 24 }, (_, hour) => ({
+            label: String(hour).padStart(2, '0') + ':00',
+            tokens: today && hour > now.getHours() ? null : (sums[hour] || 0)
+        }));
     }
 
     const points = [];
@@ -476,14 +477,25 @@ function renderTokenUsageChart(rows, start, end) {
     for (let ts = cursor; ts <= endTs; ts += dayMs) {
         const d = new Date(ts);
         const label = `${d.getMonth() + 1}/${d.getDate()}`;
-        const key = formatDayKeyFromMs(ts);
-        const dayTokens = sumsByDay[key] || 0;
+        const key = formatTokenDateInput(d);
+        const dayTokens = sums[key] || 0;
         points.push({
             label: label,
             tokens: dayTokens
         });
     }
+    return points;
+}
 
+function renderTokenUsageChart(rows, start, end) {
+    const chartDom = document.getElementById('tokenUsageChart');
+    const noDataDom = document.getElementById('tokenUsageNoData');
+    const ec = getEcharts();
+    if (!chartDom || !ec) {
+        return;
+    }
+
+    const points = buildTokenTrendPoints(rows, start, end);
     const hasData = points.some(function(item) { return item.tokens > 0; });
     if (!hasData) {
         chartDom.style.display = 'none';
@@ -522,7 +534,7 @@ function renderTokenUsageChart(rows, start, end) {
 
     const option = {
         tooltip: { trigger: 'axis' },
-        grid: { left: 40, right: 20, top: 20, bottom: 35 },
+        grid: { left: 40, right: 20, top: 20, bottom: 35, containLabel: true },
         xAxis: {
             type: 'category',
             data: points.map(function(item) { return item.label; }),

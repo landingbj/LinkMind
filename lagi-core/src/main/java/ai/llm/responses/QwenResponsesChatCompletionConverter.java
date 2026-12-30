@@ -20,6 +20,7 @@ public final class QwenResponsesChatCompletionConverter {
                                                       ResponseSessionContext sessionContext,
                                                       String modelName) {
         QwenResponseCreateRequest responseRequest = new QwenResponseCreateRequest();
+        request.copyThinkingParametersTo(responseRequest);
         responseRequest.setModel(modelName);
         responseRequest.setInstructions(extractInstructions(sessionContext));
         responseRequest.setInput(toInputItems(sessionContext.getInputMessages()));

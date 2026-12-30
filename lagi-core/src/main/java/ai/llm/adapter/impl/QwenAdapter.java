@@ -4,6 +4,7 @@ import ai.annotation.LLM;
 import ai.common.ModelService;
 import ai.common.exception.RRException;
 import ai.llm.adapter.ILlmAdapter;
+import ai.llm.adapter.UnsupportedParameterException;
 import ai.common.utils.MappingIterable;
 import ai.llm.pojo.LlmApiResponse;
 import ai.llm.responses.OpenAiResponsesApiUtil;
@@ -126,7 +127,11 @@ public class QwenAdapter extends ModelService implements ILlmAdapter {
         return Observable.fromIterable(iterable);
     }
 
-    private GenerationParam convertRequest(ChatCompletionRequest request) {
+    GenerationParam convertRequest(ChatCompletionRequest request) {
+        Map<String, Object> thinking = request.thinkingParameters();
+        for (Map.Entry<String, Object> field : thinking.entrySet()) {
+            validateDashScopeParameter(field.getKey(), field.getValue());
+        }
         String reqApiKey = getApiKey(request);
         List<Message> messages = new ArrayList<>();
         for (ChatMessage chatMessage : request.getMessages()) {
@@ -171,7 +176,26 @@ public class QwenAdapter extends ModelService implements ILlmAdapter {
                 .enableSearch(stream)
                 .incrementalOutput(stream)
                 .tools(toolFunctions)
+                .parameters(thinking)
                 .build();
+    }
+
+    // DashScope's Gson drops null object properties but preserves null array elements.
+    private static void validateDashScopeParameter(String field, Object value) {
+        if (value == null) {
+            throw new UnsupportedParameterException("DashScope cannot preserve null object properties in " + field);
+        }
+        if (value instanceof Map<?, ?>) {
+            for (Object child : ((Map<?, ?>) value).values()) {
+                validateDashScopeParameter(field, child);
+            }
+        } else if (value instanceof List<?>) {
+            for (Object item : (List<?>) value) {
+                if (item != null) {
+                    validateDashScopeParameter(field, item);
+                }
+            }
+        }
     }
 
     private ChatCompletionResult convertResponse(GenerationResult response) {

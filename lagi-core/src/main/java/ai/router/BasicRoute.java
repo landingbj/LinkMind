@@ -6,6 +6,7 @@ import ai.common.ModelService;
 import ai.common.exception.RRException;
 import ai.learn.questionAnswer.KShingle;
 import ai.llm.adapter.ILlmAdapter;
+import ai.llm.adapter.UnsupportedParameterException;
 import ai.llm.pojo.ChatCompletionResultWithSource;
 import ai.llm.service.FreezingService;
 import ai.llm.utils.LLMErrorConstants;
@@ -117,7 +118,7 @@ public class BasicRoute extends Route {
                 double priority = ((ModelService) adapter).getPriority();
                 return RouteCompletionResult.builder().result(result).priority(priority).build();
             } catch (RRException e) {
-                if (LLMErrorConstants.isContentSafetyBlocked(e.getCode())) {
+                if (e instanceof UnsupportedParameterException || LLMErrorConstants.isContentSafetyBlocked(e.getCode())) {
                     throw e;
                 }
                 FreezingService.freezingAdapterByErrorCode(adapter, e.getCode());

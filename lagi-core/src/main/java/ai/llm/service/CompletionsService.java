@@ -17,6 +17,7 @@ import ai.common.pojo.IndexSearchData;
 import ai.config.ContextLoader;
 import ai.config.pojo.Policy;
 import ai.llm.adapter.ILlmAdapter;
+import ai.llm.adapter.UnsupportedParameterException;
 import ai.common.pojo.Backend;
 import ai.llm.pojo.EnhanceChatCompletionRequest;
 import ai.llm.pojo.GetRagContext;
@@ -89,7 +90,8 @@ public class CompletionsService implements ChatCompletion {
                     unfreezeAdapter(appointAdapter);
                     return result;
                 } catch (RRException e) {
-                    if (Boolean.TRUE.equals(chatCompletionRequest.getUseCallerProvidedApiKey())) {
+                    if (e instanceof UnsupportedParameterException
+                            || Boolean.TRUE.equals(chatCompletionRequest.getUseCallerProvidedApiKey())) {
                         throw e;
                     }
                     ApikeyUtil.saveInvalidApiKey(apiKey);
@@ -142,7 +144,8 @@ public class CompletionsService implements ChatCompletion {
                     unfreezeAdapter(adapter);
                     return result;
                 } catch (RRException e) {
-                    if (Boolean.TRUE.equals(chatCompletionRequest.getUseCallerProvidedApiKey())) {
+                    if (e instanceof UnsupportedParameterException
+                            || Boolean.TRUE.equals(chatCompletionRequest.getUseCallerProvidedApiKey())) {
                         throw e;
                     }
                     ApikeyUtil.saveInvalidApiKey(apiKey);
@@ -182,6 +185,9 @@ public class CompletionsService implements ChatCompletion {
                         unfreezeAdapter(adapter);
                         return result;
                     } catch (RRException e) {
+                        if (e instanceof UnsupportedParameterException) {
+                            throw e;
+                        }
                         ApikeyUtil.saveInvalidApiKey(apiKey);
                         if (LLMErrorConstants.isContentSafetyBlocked(e.getCode())) {
                             throw e;
@@ -217,6 +223,9 @@ public class CompletionsService implements ChatCompletion {
                         unfreezeAdapter(adapter);
                         return chatCompletionResultObservable;
                     } catch (RRException e) {
+                        if (e instanceof UnsupportedParameterException) {
+                            throw e;
+                        }
                         ApikeyUtil.saveInvalidApiKey(apiKey);
                         if (LLMErrorConstants.isContentSafetyBlocked(e.getCode())) {
                             throw e;
@@ -244,7 +253,7 @@ public class CompletionsService implements ChatCompletion {
                         unfreezeAdapter(appointAdapter);
                         return result;
                     } catch (RRException e) {
-                        if (LLMErrorConstants.isContentSafetyBlocked(e.getCode())) {
+                        if (e instanceof UnsupportedParameterException || LLMErrorConstants.isContentSafetyBlocked(e.getCode())) {
                             throw e;
                         }
                         freezingAdapterByErrorCode(appointAdapter, e.getCode());

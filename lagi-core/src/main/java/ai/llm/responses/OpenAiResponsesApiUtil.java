@@ -2,7 +2,9 @@ package ai.llm.responses;
 
 import ai.llm.pojo.LlmApiResponse;
 import ai.llm.utils.OpenAiApiUtil;
+import ai.openai.pojo.ThinkingParameters;
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -14,6 +16,7 @@ import java.util.function.Function;
 
 public final class OpenAiResponsesApiUtil {
     private static final Gson GSON = new Gson();
+    private static final Gson TREE_WRITER = new GsonBuilder().serializeNulls().create();
 
     private OpenAiResponsesApiUtil() {
     }
@@ -96,6 +99,15 @@ public final class OpenAiResponsesApiUtil {
 
     private static String normalizeSchemaJson(String json) {
         JsonElement root = JsonParser.parseString(json);
+        if (root.isJsonObject() && root.getAsJsonObject().keySet().stream().anyMatch(ThinkingParameters::isThinkingParameter)) {
+            // Provider options are opaque, even when they contain names used by JSON Schema.
+            for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject().entrySet()) {
+                if (!ThinkingParameters.isThinkingParameter(entry.getKey())) {
+                    normalizeObjectSchemas(entry.getValue());
+                }
+            }
+            return TREE_WRITER.toJson(root);
+        }
         normalizeObjectSchemas(root);
         return GSON.toJson(root);
     }

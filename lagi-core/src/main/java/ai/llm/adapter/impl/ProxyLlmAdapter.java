@@ -3,6 +3,7 @@ package ai.llm.adapter.impl;
 import ai.common.ModelService;
 import ai.common.exception.RRException;
 import ai.llm.adapter.ILlmAdapter;
+import ai.llm.adapter.UnsupportedParameterException;
 import ai.llm.hook.HookService;
 import ai.llm.pojo.EnhanceChatCompletionRequest;
 import ai.llm.pojo.ModelContext;
@@ -197,6 +198,9 @@ public class ProxyLlmAdapter extends ModelService implements ILlmAdapter {
                 try {
                     return llmAdapter.completions(request);
                 } catch (RRException e) {
+                    if (e instanceof UnsupportedParameterException) {
+                        throw e;
+                    }
                     lastError = e;
                     log.warn("API key [{}] failed, trying next ({}/{})", i, i + 1, keys.size());
                 }
@@ -226,6 +230,9 @@ public class ProxyLlmAdapter extends ModelService implements ILlmAdapter {
                 try {
                     return llmAdapter.streamCompletions(request);
                 } catch (RRException e) {
+                    if (e instanceof UnsupportedParameterException) {
+                        throw e;
+                    }
                     lastError = e;
                     log.warn("Stream API key [{}] failed, trying next ({}/{})", i, i + 1, keys.size());
                 }

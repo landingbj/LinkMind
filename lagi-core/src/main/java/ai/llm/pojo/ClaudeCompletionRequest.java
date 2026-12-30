@@ -1,13 +1,16 @@
 package ai.llm.pojo;
 
+import ai.openai.pojo.ThinkingParameters;
 import lombok.Builder;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
 @Data
 @Builder
-public class ClaudeCompletionRequest {
+@EqualsAndHashCode(callSuper = true)
+public class ClaudeCompletionRequest extends ThinkingParameters {
     private String model;
     private Integer max_tokens;
     private Double temperature;

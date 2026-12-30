@@ -1,11 +1,14 @@
 package ai.llm.responses;
 
+import ai.openai.pojo.ThinkingParameters;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
 @Data
-public class ResponseCreateRequest {
+@EqualsAndHashCode(callSuper = true)
+public class ResponseCreateRequest extends ThinkingParameters {
     private String model;
     private String instructions;
     private List<ResponseInputItem> input;

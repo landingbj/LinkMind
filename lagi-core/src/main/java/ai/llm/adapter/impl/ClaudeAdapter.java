@@ -67,7 +67,7 @@ public class ClaudeAdapter extends ModelService implements ILlmAdapter {
         return llmStreamApiResponse.getStreamData();
     }
 
-    private ClaudeCompletionRequest convertRequest(ChatCompletionRequest request) {
+    ClaudeCompletionRequest convertRequest(ChatCompletionRequest request) {
         List<ClaudeCompletionRequest.Message> messages = new ArrayList<>();
         String system = null;
         for (ChatMessage chatMessage : request.getMessages()) {
@@ -89,6 +89,7 @@ public class ClaudeAdapter extends ModelService implements ILlmAdapter {
                 .system(system)
                 .messages(messages)
                 .build();
+        request.copyThinkingParametersTo(result);
         return result;
     }
 

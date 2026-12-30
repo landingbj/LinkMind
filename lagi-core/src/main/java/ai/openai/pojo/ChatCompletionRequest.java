@@ -10,7 +10,8 @@ import java.util.Map;
 import java.util.Set;
 
 @Data
-public class ChatCompletionRequest {
+@lombok.EqualsAndHashCode(callSuper = true)
+public class ChatCompletionRequest extends ThinkingParameters {
     @JsonAlias({"session_id"})
     private String sessionId;
     @JsonAlias({"extra_body"})

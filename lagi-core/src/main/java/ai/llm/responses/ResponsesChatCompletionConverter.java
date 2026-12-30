@@ -26,6 +26,7 @@ public final class ResponsesChatCompletionConverter {
 //            fixupFunctionCallId(request);
 //        }
         ResponseCreateRequest responseRequest = new ResponseCreateRequest();
+        request.copyThinkingParametersTo(responseRequest);
         responseRequest.setModel(modelName);
         responseRequest.setInstructions(extractInstructions(sessionContext));
         responseRequest.setInput(toInputItems(sessionContext.getInputMessages()));

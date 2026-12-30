@@ -5,6 +5,7 @@ import ai.openai.pojo.ChatMessage;
 import ai.openai.pojo.ChatCompletionResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +16,43 @@ import static org.junit.jupiter.api.Assertions.*;
 class ResponsesChatCompletionConverterTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Test
+    void shouldForwardOnlySuppliedThinkingFieldsToBothResponsesBackends() throws Exception {
+        String controls = "{\"reasoning_effort\":\"low\",\"reasoning\":{\"effort\":\"high\",\"summary\":null},"
+                + "\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":1024,\"properties\":{\"type\":\"object\"}},"
+                + "\"enable_thinking\":false,\"thinking_budget\":0}";
+        for (String input : new String[]{controls, "{\"reasoning_effort\":\"low\"}", "{\"thinking\":null}", "{}"}) {
+            ChatCompletionRequest request = MAPPER.readerFor(ChatCompletionRequest.class)
+                    .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).readValue(input);
+            JsonObject expected = JsonParser.parseString(input).getAsJsonObject();
+            ResponseSessionContext context = new ResponseSessionContext();
+            for (boolean stream : new boolean[]{true, false}) {
+                request.setStream(stream);
+                assertThinkingFields(expected, ResponsesChatCompletionConverter.toRequest(request, context, "gpt-5.4"));
+                assertThinkingFields(expected, QwenResponsesChatCompletionConverter.toRequest(request, context, "qwen-plus"));
+            }
+        }
+    }
+
+    @Test
+    void shouldStillNormalizeToolPropertiesNamedThinking() {
+        JsonObject request = JsonParser.parseString("{\"thinking\":{\"type\":\"object\"},"
+                + "\"tools\":[{\"parameters\":{\"type\":\"object\",\"properties\":{\"thinking\":{\"type\":\"object\"}}}}]}")
+                .getAsJsonObject();
+        JsonObject body = JsonParser.parseString(OpenAiResponsesApiUtil.serializeRequest(request)).getAsJsonObject();
+        assertEquals(request.get("thinking"), body.get("thinking"));
+        JsonObject property = body.getAsJsonArray("tools").get(0).getAsJsonObject()
+                .getAsJsonObject("parameters").getAsJsonObject("properties").getAsJsonObject("thinking");
+        assertFalse(property.get("additionalProperties").getAsBoolean());
+    }
+
+    private static void assertThinkingFields(JsonObject expected, Object upstreamRequest) {
+        JsonObject body = JsonParser.parseString(OpenAiResponsesApiUtil.serializeRequest(upstreamRequest)).getAsJsonObject();
+        for (String key : new String[]{"reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget"}) {
+            assertEquals(expected.get(key), body.get(key), upstreamRequest.getClass().getSimpleName() + "." + key);
+        }
+    }
 
     @Test
     void shouldAddAdditionalPropertiesToNestedArrayObjectToolSchema() throws Exception {

@@ -13,7 +13,8 @@ import java.util.Map;
 
 @Data
 public class Property {
-    private String type;
+    /** JSON Schema permits either one type or a union such as ["string", "null"]. */
+    private Object type;
     private String description;
     @SerializedName("enum")
     @JsonProperty("enum")

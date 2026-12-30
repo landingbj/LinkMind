@@ -376,21 +376,58 @@ public final class ProtocolCompatibilityCodec {
         }
         List<Tool> tools = new ArrayList<>();
         for (JsonNode source : node) {
-            if (!"function".equals(source.path("type").asText("function"))) {
-                continue;
-            }
-            JsonNode functionSource = source.has("function") ? source.get("function") : source;
-            Tool tool = new Tool();
-            tool.setType("function");
-            Function function = new Function();
-            function.setName(requiredText(functionSource, "name"));
-            function.setDescription(text(functionSource.get("description")));
-            function.setStrict(functionSource.has("strict") ? functionSource.path("strict").asBoolean() : null);
-            function.setParameters(toParameters(functionSource.get("parameters")));
-            tool.setFunction(function);
-            tools.add(tool);
+            appendResponsesTool(source, null, tools);
         }
         return tools;
+    }
+
+    /**
+     * Responses clients can group functions under a namespace. The internal
+     * chat-completions model only represents individual functions, so flatten
+     * each namespace while qualifying its function names for round-trip calls.
+     */
+    private void appendResponsesTool(JsonNode source, String namespace, List<Tool> tools)
+            throws ProtocolException {
+        if (source == null || !source.isObject()) {
+            throw new ProtocolException(400, "invalid_request_error", "each tool must be an object");
+        }
+        String type = source.path("type").asText("function");
+        if ("namespace".equals(type)) {
+            String name = requiredText(source, "name");
+            JsonNode children = source.get("tools");
+            if (children == null || !children.isArray()) {
+                throw new ProtocolException(400, "invalid_request_error", "namespace tools must be an array");
+            }
+            String qualifiedNamespace = namespace == null || namespace.isEmpty()
+                    ? name : qualifyName(namespace, name);
+            for (JsonNode child : children) {
+                appendResponsesTool(child, qualifiedNamespace, tools);
+            }
+            return;
+        }
+        if (!"function".equals(type)) {
+            return;
+        }
+
+        JsonNode functionSource = source.has("function") ? source.get("function") : source;
+        Tool tool = new Tool();
+        tool.setType("function");
+        Function function = new Function();
+        String functionName = requiredText(functionSource, "name");
+        function.setName(namespace == null || namespace.isEmpty()
+                ? functionName : qualifyName(namespace, functionName));
+        function.setDescription(text(functionSource.get("description")));
+        function.setStrict(functionSource.has("strict") ? functionSource.path("strict").asBoolean() : null);
+        function.setParameters(toParameters(functionSource.get("parameters")));
+        tool.setFunction(function);
+        tools.add(tool);
+    }
+
+    private String qualifyName(String namespace, String name) {
+        if (name.equals(namespace) || name.startsWith(namespace + ".")) {
+            return name;
+        }
+        return namespace + "." + name;
     }
 
     private Parameters toParameters(JsonNode node) throws ProtocolException {

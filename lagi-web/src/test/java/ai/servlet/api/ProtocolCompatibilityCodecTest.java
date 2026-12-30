@@ -4,14 +4,19 @@ import ai.openai.pojo.ChatCompletionChoice;
 import ai.openai.pojo.ChatCompletionRequest;
 import ai.openai.pojo.ChatCompletionResult;
 import ai.openai.pojo.ChatMessage;
+import ai.openai.pojo.Function;
+import ai.openai.pojo.Parameters;
+import ai.openai.pojo.Property;
 import ai.openai.pojo.Tool;
 import ai.openai.pojo.ToolCall;
 import ai.openai.pojo.ToolCallFunction;
 import ai.openai.pojo.Usage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -100,6 +105,43 @@ class ProtocolCompatibilityCodecTest {
         assertEquals("tool", converted.getMessages().get(2).getRole());
         assertEquals("call_1", converted.getMessages().get(2).getTool_call_id());
         assertEquals("next", converted.getMessages().get(3).getContent());
+    }
+
+    @Test
+    void expandsResponsesNamespaceToolsAndKeepsQualifiedNames() throws Exception {
+        JsonNode request = MAPPER.readTree("{"
+                + "\"model\":\"google/gemini-4-neon\",\"input\":\"Search Notion\","
+                + "\"tools\":[{\"type\":\"namespace\",\"name\":\"notion\",\"tools\":["
+                + "{\"type\":\"function\",\"name\":\"search\",\"parameters\":{\"type\":\"object\"}},"
+                + "{\"type\":\"function\",\"name\":\"get_page\",\"parameters\":{\"type\":\"object\"}},"
+                + "{\"type\":\"function\",\"name\":\"notion.query_database\",\"parameters\":{\"type\":\"object\"}}]}]}");
+
+        ChatCompletionRequest converted = codec.toResponsesRequest(request, null);
+
+        assertEquals(3, converted.getTools().size());
+        assertEquals("notion.search", converted.getTools().get(0).getFunction().getName());
+        assertEquals("notion.get_page", converted.getTools().get(1).getFunction().getName());
+        assertEquals("notion.query_database", converted.getTools().get(2).getFunction().getName());
+    }
+
+    @Test
+    void preservesClineUnionParameterTypesThroughProviderSerialization() throws Exception {
+        ChatCompletionRequest request = MAPPER.readValue("{"
+                + "\"model\":\"gemini-4-neon\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],"
+                + "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"read_file\","
+                + "\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{"
+                + "\"type\":[\"string\",\"null\"]}}}}}]}", ChatCompletionRequest.class);
+
+        Function function = request.getTools().get(0).getFunction();
+        Parameters parameters = function.getParameters();
+        Property path = parameters.getProperties().get("path");
+        assertEquals(Arrays.asList("string", "null"), path.getType());
+
+        JsonNode providerTools = MAPPER.readTree(new Gson().toJson(request.getTools()));
+        assertTrue(providerTools.get(0).path("function").path("parameters")
+                .path("properties").path("path").path("type").isArray());
+        assertEquals("null", providerTools.get(0).path("function").path("parameters")
+                .path("properties").path("path").path("type").get(1).asText());
     }
 
     @Test

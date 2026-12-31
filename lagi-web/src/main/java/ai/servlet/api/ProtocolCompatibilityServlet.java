@@ -53,10 +53,13 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
                     ? optionalText(body.get("previous_response_id")) : null;
             ResponseConversation previous = loadPreviousConversation(previousResponseId, owner);
             List<ChatMessage> previousMessages = previous == null ? null : previous.messages;
+            ProtocolCompatibilityCodec.NamespaceToolMapper toolNameMapper = previous == null
+                    ? new ProtocolCompatibilityCodec.NamespaceToolMapper()
+                    : previous.toolNameMapper.copy();
 
             ChatCompletionRequest request = protocol == ProtocolCompatibilityCodec.Protocol.ANTHROPIC
                     ? CODEC.toAnthropicRequest(body)
-                    : CODEC.toResponsesRequest(body, previousMessages);
+                    : CODEC.toResponsesRequest(body, previousMessages, toolNameMapper);
             request.setModel(ModelNameUtil.normalizeOpenAiCompatibleModelName(request.getModel()));
             request.setApiKey(apiKey);
             request.setUserApiKey(apiKey);
@@ -70,7 +73,7 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
             boolean stream = Boolean.TRUE.equals(request.getStream());
             resp.setContentType(stream ? "text/event-stream;charset=utf-8" : "application/json;charset=utf-8");
             ProtocolResponseWrapper wrapper = new ProtocolResponseWrapper(resp, protocol, request,
-                    CODEC, owner, stream);
+                    CODEC, owner, stream, toolNameMapper);
             executeCompletion(req, wrapper, request);
             wrapper.finishIfPending();
         } catch (ProtocolCompatibilityCodec.ProtocolException e) {
@@ -142,11 +145,15 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
         private final String owner;
         private final String keyPoolSessionId;
         private final List<ChatMessage> messages;
+        private final ProtocolCompatibilityCodec.NamespaceToolMapper toolNameMapper;
 
-        private ResponseConversation(String owner, String keyPoolSessionId, List<ChatMessage> messages) {
+        private ResponseConversation(String owner, String keyPoolSessionId, List<ChatMessage> messages,
+                                     ProtocolCompatibilityCodec.NamespaceToolMapper toolNameMapper) {
             this.owner = owner;
             this.keyPoolSessionId = keyPoolSessionId;
             this.messages = messages;
+            this.toolNameMapper = toolNameMapper == null
+                    ? new ProtocolCompatibilityCodec.NamespaceToolMapper() : toolNameMapper.copy();
         }
     }
 
@@ -155,6 +162,7 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
         private final ProtocolCompatibilityCodec.Protocol protocol;
         private final ChatCompletionRequest request;
         private final ProtocolCompatibilityCodec codec;
+        private final ProtocolCompatibilityCodec.NamespaceToolMapper toolNameMapper;
         private final String owner;
         private final boolean stream;
         private final StringBuilder body = new StringBuilder();
@@ -173,14 +181,27 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
                                 ProtocolCompatibilityCodec codec,
                                 String owner,
                                 boolean stream) throws IOException {
+            this(target, protocol, request, codec, owner, stream,
+                    new ProtocolCompatibilityCodec.NamespaceToolMapper());
+        }
+
+        ProtocolResponseWrapper(HttpServletResponse target,
+                                ProtocolCompatibilityCodec.Protocol protocol,
+                                ChatCompletionRequest request,
+                                ProtocolCompatibilityCodec codec,
+                                String owner,
+                                boolean stream,
+                                ProtocolCompatibilityCodec.NamespaceToolMapper toolNameMapper) throws IOException {
             super(target);
             this.target = target;
             this.protocol = protocol;
             this.request = request;
             this.codec = codec;
+            this.toolNameMapper = toolNameMapper;
             this.owner = owner;
             this.stream = stream;
-            this.translator = stream ? codec.newStreamTranslator(protocol, request.getModel()) : null;
+            this.translator = stream
+                    ? codec.newStreamTranslator(protocol, request.getModel(), toolNameMapper) : null;
             this.writer = new PrintWriter(new Writer() {
                 @Override
                 public void write(char[] cbuf, int off, int len) throws IOException {
@@ -378,7 +399,8 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
                     targetWriter().print(codec.toAnthropicResponse(result, request.getModel()).toString());
                 } else {
                     String responseId = ProtocolCompatibilityCodec.newProtocolId("resp");
-                    targetWriter().print(codec.toResponsesResponse(result, request.getModel(), responseId).toString());
+                    targetWriter().print(codec.toResponsesResponse(result, request.getModel(), responseId,
+                            toolNameMapper).toString());
                     saveResponsesHistory(responseId, codec.appendAssistantMessage(request.getMessages(), result));
                 }
             } catch (Exception e) {
@@ -517,7 +539,8 @@ public class ProtocolCompatibilityServlet extends LlmApiServlet {
         }
 
         private void saveResponsesHistory(String responseId, List<ChatMessage> messages) {
-            RESPONSE_HISTORY.put(responseId, new ResponseConversation(owner, request.getKeyPoolSessionId(), messages));
+            RESPONSE_HISTORY.put(responseId, new ResponseConversation(owner, request.getKeyPoolSessionId(),
+                    messages, toolNameMapper));
         }
     }
 }

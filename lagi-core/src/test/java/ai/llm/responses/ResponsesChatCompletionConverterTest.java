@@ -47,6 +47,23 @@ class ResponsesChatCompletionConverterTest {
         assertFalse(property.get("additionalProperties").getAsBoolean());
     }
 
+    @Test
+    void shouldFlattenGsonSchemaExtensionsInResponsesToolDefinitions() {
+        String requestJson = "{\"tools\":[{\"type\":\"function\",\"name\":\"notion_search\","
+                + "\"parameters\":{\"type\":\"object\",\"schemaExtensions\":{"
+                + "\"$defs\":{\"page\":{\"type\":\"object\"}}},\"properties\":{\"query\":{"
+                + "\"schemaExtensions\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]}}}}}]}";
+
+        JsonObject body = JsonParser.parseString(OpenAiResponsesApiUtil.serializeRequest(
+                JsonParser.parseString(requestJson))).getAsJsonObject();
+        JsonObject parameters = body.getAsJsonArray("tools").get(0).getAsJsonObject()
+                .getAsJsonObject("parameters");
+
+        assertFalse(body.toString().contains("schemaExtensions"));
+        assertTrue(parameters.has("$defs"));
+        assertTrue(parameters.getAsJsonObject("properties").getAsJsonObject("query").has("anyOf"));
+    }
+
     private static void assertThinkingFields(JsonObject expected, Object upstreamRequest) {
         JsonObject body = JsonParser.parseString(OpenAiResponsesApiUtil.serializeRequest(upstreamRequest)).getAsJsonObject();
         for (String key : new String[]{"reasoning_effort", "reasoning", "thinking", "enable_thinking", "thinking_budget"}) {

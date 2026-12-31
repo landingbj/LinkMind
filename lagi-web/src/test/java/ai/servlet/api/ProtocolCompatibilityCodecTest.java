@@ -13,6 +13,7 @@ import ai.openai.pojo.ToolCallFunction;
 import ai.openai.pojo.Usage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
 
@@ -108,7 +109,7 @@ class ProtocolCompatibilityCodecTest {
     }
 
     @Test
-    void expandsResponsesNamespaceToolsAndKeepsQualifiedNames() throws Exception {
+    void expandsResponsesNamespaceToolsToProviderSafeNames() throws Exception {
         JsonNode request = MAPPER.readTree("{"
                 + "\"model\":\"google/gemini-4-neon\",\"input\":\"Search Notion\","
                 + "\"tools\":[{\"type\":\"namespace\",\"name\":\"notion\",\"tools\":["
@@ -116,12 +117,82 @@ class ProtocolCompatibilityCodecTest {
                 + "{\"type\":\"function\",\"name\":\"get_page\",\"parameters\":{\"type\":\"object\"}},"
                 + "{\"type\":\"function\",\"name\":\"notion.query_database\",\"parameters\":{\"type\":\"object\"}}]}]}");
 
-        ChatCompletionRequest converted = codec.toResponsesRequest(request, null);
+        ProtocolCompatibilityCodec.NamespaceToolMapper mapper = new ProtocolCompatibilityCodec.NamespaceToolMapper();
+        ChatCompletionRequest converted = codec.toResponsesRequest(request, null, mapper);
 
         assertEquals(3, converted.getTools().size());
-        assertEquals("notion.search", converted.getTools().get(0).getFunction().getName());
-        assertEquals("notion.get_page", converted.getTools().get(1).getFunction().getName());
-        assertEquals("notion.query_database", converted.getTools().get(2).getFunction().getName());
+        for (Tool tool : converted.getTools()) {
+            String providerName = tool.getFunction().getName();
+            assertTrue(providerName.matches("[A-Za-z0-9_-]{1,64}"));
+            assertFalse(providerName.contains("."));
+        }
+        assertEquals("search", mapper.fromProviderName(converted.getTools().get(0).getFunction().getName()).getName());
+        assertEquals("get_page", mapper.fromProviderName(converted.getTools().get(1).getFunction().getName()).getName());
+        assertEquals("notion.query_database", mapper.fromProviderName(converted.getTools().get(2).getFunction().getName()).getName());
+    }
+
+    @Test
+    void roundTripsNamespacedResponsesCallsAndHistory() throws Exception {
+        ProtocolCompatibilityCodec.NamespaceToolMapper mapper = new ProtocolCompatibilityCodec.NamespaceToolMapper();
+        JsonNode request = MAPPER.readTree("{\"model\":\"google/gemini-4-neon\",\"input\":\"Search Notion\","
+                + "\"tools\":[{\"type\":\"namespace\",\"name\":\"mcp__notion\",\"tools\":["
+                + "{\"type\":\"function\",\"name\":\"search\",\"parameters\":{\"type\":\"object\"}}]}]}");
+        ChatCompletionRequest converted = codec.toResponsesRequest(request, null, mapper);
+        String providerName = converted.getTools().get(0).getFunction().getName();
+
+        JsonNode response = codec.toResponsesResponse(completionWithToolCall(providerName),
+                "google/gemini-4-neon", "resp_namespaced", mapper);
+        JsonNode call = response.path("output").get(1);
+        assertEquals("mcp__notion", call.path("namespace").asText());
+        assertEquals("search", call.path("name").asText());
+
+        JsonNode continuation = MAPPER.readTree("{\"model\":\"google/gemini-4-neon\",\"input\":["
+                + "{\"type\":\"function_call\",\"call_id\":\"call_1\",\"namespace\":\"mcp__notion\","
+                + "\"name\":\"search\",\"arguments\":\"{}\"},"
+                + "{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"found\"},"
+                + "{\"role\":\"user\",\"content\":\"continue\"}]}");
+        ChatCompletionRequest next = codec.toResponsesRequest(continuation, null, mapper);
+        assertEquals(providerName, next.getMessages().get(0).getTool_calls().get(0).getFunction().getName());
+        assertEquals("call_1", next.getMessages().get(1).getTool_call_id());
+    }
+
+    @Test
+    void streamsNamespacedFunctionCallsWithNamespaceAndOriginalName() throws Exception {
+        ProtocolCompatibilityCodec.NamespaceToolMapper mapper = new ProtocolCompatibilityCodec.NamespaceToolMapper();
+        JsonNode request = MAPPER.readTree("{\"model\":\"google/gemini-4-neon\",\"input\":\"search\","
+                + "\"tools\":[{\"type\":\"namespace\",\"name\":\"mcp__notion\",\"tools\":["
+                + "{\"type\":\"function\",\"name\":\"search\",\"parameters\":{\"type\":\"object\"}}]}]}");
+        ChatCompletionRequest converted = codec.toResponsesRequest(request, null, mapper);
+        String providerName = converted.getTools().get(0).getFunction().getName();
+        ProtocolCompatibilityCodec.StreamTranslator translator = codec.newStreamTranslator(
+                ProtocolCompatibilityCodec.Protocol.RESPONSES, "google/gemini-4-neon", mapper);
+
+        ObjectNode firstChunk = MAPPER.createObjectNode();
+        ObjectNode firstChoice = firstChunk.putArray("choices").addObject();
+        ObjectNode firstCall = firstChoice.putObject("delta").putArray("tool_calls").addObject();
+        firstCall.put("index", 0);
+        firstCall.put("id", "call_1");
+        firstCall.putObject("function").put("name", providerName).put("arguments", "{\"query\":");
+        List<String> started = translator.accept(firstChunk.toString());
+
+        ObjectNode nextChunk = MAPPER.createObjectNode();
+        ObjectNode nextChoice = nextChunk.putArray("choices").addObject();
+        ObjectNode nextCall = nextChoice.putObject("delta").putArray("tool_calls").addObject();
+        nextCall.put("index", 0);
+        nextCall.put("id", "");
+        nextCall.putObject("function").put("name", "").put("arguments", "\"workday\"}");
+        nextChoice.put("finish_reason", "tool_calls");
+        List<String> continued = translator.accept(nextChunk.toString());
+        List<String> completed = translator.finish();
+        String allEvents = String.join("", started) + String.join("", continued) + String.join("", completed);
+
+        assertTrue(allEvents.contains("\"namespace\":\"mcp__notion\""));
+        assertTrue(allEvents.contains("\"name\":\"search\""));
+        assertTrue(allEvents.contains("response.function_call_arguments.done"));
+        assertTrue(allEvents.contains("response.completed"));
+        ToolCall emittedCall = translator.getAssistantMessage().getTool_calls().get(0);
+        assertEquals("call_1", emittedCall.getId());
+        assertEquals("{\"query\":\"workday\"}", emittedCall.getFunction().getArguments());
     }
 
     @Test
@@ -129,12 +200,13 @@ class ProtocolCompatibilityCodecTest {
         ChatCompletionRequest request = MAPPER.readValue("{"
                 + "\"model\":\"gemini-4-neon\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],"
                 + "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"read_file\","
-                + "\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{"
+                + "\"parameters\":{\"type\":[\"object\",\"null\"],\"properties\":{\"path\":{"
                 + "\"type\":[\"string\",\"null\"]}}}}}]}", ChatCompletionRequest.class);
 
         Function function = request.getTools().get(0).getFunction();
         Parameters parameters = function.getParameters();
         Property path = parameters.getProperties().get("path");
+        assertEquals(Arrays.asList("object", "null"), parameters.getType());
         assertEquals(Arrays.asList("string", "null"), path.getType());
 
         JsonNode providerTools = MAPPER.readTree(new Gson().toJson(request.getTools()));
@@ -211,8 +283,12 @@ class ProtocolCompatibilityCodecTest {
     }
 
     private ChatCompletionResult completionWithToolCall() {
+        return completionWithToolCall("read_file");
+    }
+
+    private ChatCompletionResult completionWithToolCall(String functionName) {
         ToolCallFunction function = new ToolCallFunction();
-        function.setName("read_file");
+        function.setName(functionName);
         function.setArguments("{\"path\":\"README.md\"}");
         ToolCall toolCall = new ToolCall();
         toolCall.setId("call_1");

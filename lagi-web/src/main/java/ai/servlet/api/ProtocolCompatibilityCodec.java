@@ -16,11 +16,16 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -82,18 +87,26 @@ public final class ProtocolCompatibilityCodec {
 
     public ChatCompletionRequest toResponsesRequest(JsonNode root, List<ChatMessage> previousMessages)
             throws ProtocolException {
+        return toResponsesRequest(root, previousMessages, new NamespaceToolMapper());
+    }
+
+    public ChatCompletionRequest toResponsesRequest(JsonNode root, List<ChatMessage> previousMessages,
+                                                    NamespaceToolMapper toolNameMapper)
+            throws ProtocolException {
         requireObject(root);
         String model = requiredText(root, "model");
+        NamespaceToolMapper names = toolNameMapper == null ? new NamespaceToolMapper() : toolNameMapper;
         List<ChatMessage> messages = copyMessages(previousMessages);
         String instructions = contentToText(root.get("instructions"));
         if (!instructions.isEmpty()) {
             messages.add(message("system", instructions));
         }
+        List<Tool> requestTools = toResponsesTools(root.get("tools"), names);
         JsonNode input = root.get("input");
         if (input == null || input.isNull()) {
             throw new ProtocolException(400, "invalid_request_error", "input is required");
         }
-        appendResponsesInput(messages, input);
+        appendResponsesInput(messages, input, names);
         if (messages.isEmpty()) {
             throw new ProtocolException(400, "invalid_request_error", "input must contain at least one message");
         }
@@ -111,7 +124,7 @@ public final class ProtocolCompatibilityCodec {
         if (root.has("top_p")) {
             request.setTop_p(root.path("top_p").asDouble());
         }
-        request.setTools(toResponsesTools(root.get("tools")));
+        request.setTools(requestTools);
         request.setTool_choice(toResponsesToolChoice(root.get("tool_choice")));
         if (root.has("parallel_tool_calls")) {
             request.setParallel_tool_calls(root.path("parallel_tool_calls").asBoolean());
@@ -133,8 +146,14 @@ public final class ProtocolCompatibilityCodec {
     }
 
     public ObjectNode toResponsesResponse(ChatCompletionResult result, String requestedModel, String responseId) {
+        return toResponsesResponse(result, requestedModel, responseId, new NamespaceToolMapper());
+    }
+
+    public ObjectNode toResponsesResponse(ChatCompletionResult result, String requestedModel, String responseId,
+                                          NamespaceToolMapper toolNameMapper) {
         ObjectNode response = createResponseEnvelope(result, requestedModel, responseId, "completed");
-        response.set("output", toResponsesOutput(result));
+        response.set("output", toResponsesOutput(result,
+                toolNameMapper == null ? new NamespaceToolMapper() : toolNameMapper));
         return response;
     }
 
@@ -195,7 +214,13 @@ public final class ProtocolCompatibilityCodec {
     }
 
     public StreamTranslator newStreamTranslator(Protocol protocol, String requestedModel) {
-        return new StreamTranslator(protocol, requestedModel);
+        return new StreamTranslator(protocol, requestedModel, new NamespaceToolMapper());
+    }
+
+    public StreamTranslator newStreamTranslator(Protocol protocol, String requestedModel,
+                                                NamespaceToolMapper toolNameMapper) {
+        return new StreamTranslator(protocol, requestedModel,
+                toolNameMapper == null ? new NamespaceToolMapper() : toolNameMapper);
     }
 
     public static String newProtocolId(String prefix) {
@@ -273,7 +298,8 @@ public final class ProtocolCompatibilityCodec {
         }
     }
 
-    private void appendResponsesInput(List<ChatMessage> target, JsonNode input) throws ProtocolException {
+    private void appendResponsesInput(List<ChatMessage> target, JsonNode input,
+                                      NamespaceToolMapper toolNameMapper) throws ProtocolException {
         if (input.isTextual()) {
             target.add(message("user", input.asText()));
             return;
@@ -318,7 +344,8 @@ public final class ProtocolCompatibilityCodec {
                 call.setId(firstText(item, "call_id", "id"));
                 call.setType("function");
                 ToolCallFunction function = new ToolCallFunction();
-                function.setName(requiredText(item, "name"));
+                function.setName(toolNameMapper.toProviderName(text(item.get("namespace")),
+                        requiredText(item, "name")));
                 function.setArguments(item.path("arguments").asText("{}"));
                 call.setFunction(function);
                 if (pendingToolCalls == null) {
@@ -367,16 +394,18 @@ public final class ProtocolCompatibilityCodec {
         return tools;
     }
 
-    private List<Tool> toResponsesTools(JsonNode node) throws ProtocolException {
+    private List<Tool> toResponsesTools(JsonNode node, NamespaceToolMapper toolNameMapper)
+            throws ProtocolException {
         if (node == null || node.isNull()) {
             return null;
         }
         if (!node.isArray()) {
             throw new ProtocolException(400, "invalid_request_error", "tools must be an array");
         }
+        toolNameMapper.reserveUnqualifiedNames(node);
         List<Tool> tools = new ArrayList<>();
         for (JsonNode source : node) {
-            appendResponsesTool(source, null, tools);
+            appendResponsesTool(source, null, tools, toolNameMapper);
         }
         return tools;
     }
@@ -384,9 +413,10 @@ public final class ProtocolCompatibilityCodec {
     /**
      * Responses clients can group functions under a namespace. The internal
      * chat-completions model only represents individual functions, so flatten
-     * each namespace while qualifying its function names for round-trip calls.
+     * each namespace while mapping its function names to provider-safe names.
      */
-    private void appendResponsesTool(JsonNode source, String namespace, List<Tool> tools)
+    private void appendResponsesTool(JsonNode source, String namespace, List<Tool> tools,
+                                     NamespaceToolMapper toolNameMapper)
             throws ProtocolException {
         if (source == null || !source.isObject()) {
             throw new ProtocolException(400, "invalid_request_error", "each tool must be an object");
@@ -399,9 +429,9 @@ public final class ProtocolCompatibilityCodec {
                 throw new ProtocolException(400, "invalid_request_error", "namespace tools must be an array");
             }
             String qualifiedNamespace = namespace == null || namespace.isEmpty()
-                    ? name : qualifyName(namespace, name);
+                    ? name : namespace + "." + name;
             for (JsonNode child : children) {
-                appendResponsesTool(child, qualifiedNamespace, tools);
+                appendResponsesTool(child, qualifiedNamespace, tools, toolNameMapper);
             }
             return;
         }
@@ -414,20 +444,12 @@ public final class ProtocolCompatibilityCodec {
         tool.setType("function");
         Function function = new Function();
         String functionName = requiredText(functionSource, "name");
-        function.setName(namespace == null || namespace.isEmpty()
-                ? functionName : qualifyName(namespace, functionName));
+        function.setName(toolNameMapper.toProviderName(namespace, functionName));
         function.setDescription(text(functionSource.get("description")));
         function.setStrict(functionSource.has("strict") ? functionSource.path("strict").asBoolean() : null);
         function.setParameters(toParameters(functionSource.get("parameters")));
         tool.setFunction(function);
         tools.add(tool);
-    }
-
-    private String qualifyName(String namespace, String name) {
-        if (name.equals(namespace) || name.startsWith(namespace + ".")) {
-            return name;
-        }
-        return namespace + "." + name;
     }
 
     private Parameters toParameters(JsonNode node) throws ProtocolException {
@@ -506,7 +528,7 @@ public final class ProtocolCompatibilityCodec {
         return content;
     }
 
-    private ArrayNode toResponsesOutput(ChatCompletionResult result) {
+    private ArrayNode toResponsesOutput(ChatCompletionResult result, NamespaceToolMapper toolNameMapper) {
         ArrayNode output = MAPPER.createArrayNode();
         ChatMessage message = assistantMessage(result);
         if (message == null) {
@@ -535,11 +557,22 @@ public final class ProtocolCompatibilityCodec {
                 function.put("type", "function_call");
                 function.put("status", "completed");
                 function.put("call_id", call.getId() == null ? newProtocolId("call") : call.getId());
-                function.put("name", call.getFunction().getName());
+                writeResponsesFunctionName(function, call.getFunction().getName(), toolNameMapper);
                 function.put("arguments", call.getFunction().getArguments() == null ? "{}" : call.getFunction().getArguments());
             }
         }
         return output;
+    }
+
+    private void writeResponsesFunctionName(ObjectNode output, String providerName,
+                                            NamespaceToolMapper toolNameMapper) {
+        NamespaceToolMapper.NamespaceFunction function = toolNameMapper.fromProviderName(providerName);
+        if (function == null) {
+            output.put("name", providerName == null ? "" : providerName);
+            return;
+        }
+        output.put("namespace", function.getNamespace());
+        output.put("name", function.getName());
     }
 
     private ObjectNode createResponseEnvelope(ChatCompletionResult result, String requestedModel,
@@ -779,6 +812,131 @@ public final class ProtocolCompatibilityCodec {
         }
     }
 
+    /**
+     * Maps Responses namespace functions to provider-safe OpenAI function names.
+     * Names are deterministic so a client can send a function_call in a later
+     * request even when it omits the original tool definitions. The reverse map
+     * is retained with previous_response_id history for exact round trips.
+     */
+    public static final class NamespaceToolMapper {
+        private final Map<String, NamespaceFunction> providerToNamespace = new LinkedHashMap<>();
+        private final Map<String, String> namespaceToProvider = new LinkedHashMap<>();
+        private final Map<String, String> legacyQualifiedNames = new LinkedHashMap<>();
+        private final Set<String> reservedProviderNames = new LinkedHashSet<>();
+
+        public NamespaceToolMapper copy() {
+            NamespaceToolMapper copy = new NamespaceToolMapper();
+            copy.providerToNamespace.putAll(providerToNamespace);
+            copy.namespaceToProvider.putAll(namespaceToProvider);
+            copy.legacyQualifiedNames.putAll(legacyQualifiedNames);
+            copy.reservedProviderNames.addAll(reservedProviderNames);
+            return copy;
+        }
+
+        private void reserveUnqualifiedNames(JsonNode tools) {
+            if (tools == null || !tools.isArray()) {
+                return;
+            }
+            for (JsonNode tool : tools) {
+                if (!tool.isObject() || "namespace".equals(tool.path("type").asText())) {
+                    continue;
+                }
+                String type = tool.path("type").asText("function");
+                if (!"function".equals(type)) {
+                    continue;
+                }
+                JsonNode function = tool.has("function") ? tool.get("function") : tool;
+                String name = function.path("name").asText("");
+                if (!name.isEmpty()) {
+                    reservedProviderNames.add(name);
+                }
+            }
+        }
+
+        public String toProviderName(String namespace, String name) {
+            if (name == null || name.isEmpty()) {
+                return name;
+            }
+            if (namespace == null || namespace.trim().isEmpty()) {
+                String legacy = legacyQualifiedNames.get(name);
+                return legacy == null ? name : legacy;
+            }
+            String normalizedNamespace = namespace.trim();
+            String identity = normalizedNamespace + '\u0000' + name;
+            String existing = namespaceToProvider.get(identity);
+            if (existing != null) {
+                return existing;
+            }
+
+            String base = "lmns_" + sha256Prefix(identity, 32);
+            String providerName = base;
+            int suffix = 1;
+            while (reservedProviderNames.contains(providerName)
+                    || (providerToNamespace.containsKey(providerName)
+                    && !sameIdentity(providerToNamespace.get(providerName), normalizedNamespace, name))) {
+                String tail = "_" + suffix++;
+                providerName = base.substring(0, Math.min(base.length(), 64 - tail.length())) + tail;
+            }
+
+            NamespaceFunction function = new NamespaceFunction(normalizedNamespace, name);
+            providerToNamespace.put(providerName, function);
+            namespaceToProvider.put(identity, providerName);
+            reservedProviderNames.add(providerName);
+            String legacyName = name.startsWith(normalizedNamespace + ".")
+                    ? name : normalizedNamespace + "." + name;
+            legacyQualifiedNames.putIfAbsent(legacyName, providerName);
+            return providerName;
+        }
+
+        public NamespaceFunction fromProviderName(String name) {
+            if (name == null) {
+                return null;
+            }
+            NamespaceFunction function = providerToNamespace.get(name);
+            if (function != null) {
+                return function;
+            }
+            String mapped = legacyQualifiedNames.get(name);
+            return mapped == null ? null : providerToNamespace.get(mapped);
+        }
+
+        private boolean sameIdentity(NamespaceFunction function, String namespace, String name) {
+            return function != null && function.namespace.equals(namespace) && function.name.equals(name);
+        }
+
+        private String sha256Prefix(String value, int characters) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256")
+                        .digest(value.getBytes(StandardCharsets.UTF_8));
+                StringBuilder hex = new StringBuilder(digest.length * 2);
+                for (byte part : digest) {
+                    hex.append(String.format("%02x", part & 0xff));
+                }
+                return hex.substring(0, Math.min(characters, hex.length()));
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException("SHA-256 is not available", e);
+            }
+        }
+
+        public static final class NamespaceFunction {
+            private final String namespace;
+            private final String name;
+
+            private NamespaceFunction(String namespace, String name) {
+                this.namespace = namespace;
+                this.name = name;
+            }
+
+            public String getNamespace() {
+                return namespace;
+            }
+
+            public String getName() {
+                return name;
+            }
+        }
+    }
+
     public static final class ProtocolException extends Exception {
         private final int status;
         private final String type;
@@ -802,6 +960,7 @@ public final class ProtocolCompatibilityCodec {
     public final class StreamTranslator {
         private final Protocol protocol;
         private final String requestedModel;
+        private final NamespaceToolMapper toolNameMapper;
         private final String responseId;
         private final String messageId;
         private final ChatMessage assistant = message("assistant", "");
@@ -817,9 +976,10 @@ public final class ProtocolCompatibilityCodec {
         private Usage usage;
         private long sequence;
 
-        private StreamTranslator(Protocol protocol, String requestedModel) {
+        private StreamTranslator(Protocol protocol, String requestedModel, NamespaceToolMapper toolNameMapper) {
             this.protocol = protocol;
             this.requestedModel = requestedModel;
+            this.toolNameMapper = toolNameMapper == null ? new NamespaceToolMapper() : toolNameMapper;
             this.responseId = newProtocolId("resp");
             this.messageId = newProtocolId("msg");
             this.model = requestedModel == null ? "linkmind" : requestedModel;
@@ -949,7 +1109,7 @@ public final class ProtocolCompatibilityCodec {
                     argumentsDone.put("type", "response.function_call_arguments.done");
                     argumentsDone.put("item_id", functionItemId(entry.getKey()));
                     argumentsDone.put("output_index", contentIndexes.get(entry.getKey()));
-                    argumentsDone.put("name", call.getFunction().getName());
+                    writeResponsesFunctionName(argumentsDone, call.getFunction().getName(), toolNameMapper);
                     argumentsDone.put("arguments", call.getFunction().getArguments());
                     emit(null, argumentsDone);
                     ObjectNode itemDone = MAPPER.createObjectNode();
@@ -967,7 +1127,7 @@ public final class ProtocolCompatibilityCodec {
                 result.setChoices(Collections.singletonList(choice));
                 ObjectNode completed = MAPPER.createObjectNode();
                 completed.put("type", "response.completed");
-                completed.set("response", toResponsesResponse(result, requestedModel, responseId));
+                completed.set("response", toResponsesResponse(result, requestedModel, responseId, toolNameMapper));
                 emit(null, completed);
             }
             return new ArrayList<>(pendingEvents);
@@ -1003,12 +1163,12 @@ public final class ProtocolCompatibilityCodec {
                     toolCalls.put(internalIndex, call);
                     contentIndexes.put(internalIndex, nextContentIndex++);
                 }
-                if (callNode.hasNonNull("id")) {
+                if (callNode.hasNonNull("id") && !callNode.path("id").asText().trim().isEmpty()) {
                     call.setId(callNode.path("id").asText());
                 }
                 JsonNode function = callNode.get("function");
                 if (function != null && function.isObject()) {
-                    if (function.hasNonNull("name")) {
+                    if (function.hasNonNull("name") && !function.path("name").asText().trim().isEmpty()) {
                         call.getFunction().setName(function.path("name").asText());
                     }
                     String arguments = function.path("arguments").asText("");
@@ -1144,7 +1304,11 @@ public final class ProtocolCompatibilityCodec {
             item.put("type", "function_call");
             item.put("status", status);
             item.put("call_id", call.getId());
-            item.put("name", call.getFunction().getName());
+            if (protocol == Protocol.RESPONSES) {
+                writeResponsesFunctionName(item, call.getFunction().getName(), toolNameMapper);
+            } else {
+                item.put("name", call.getFunction().getName());
+            }
             item.put("arguments", call.getFunction().getArguments());
             return item;
         }

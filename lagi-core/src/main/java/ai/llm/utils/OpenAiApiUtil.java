@@ -158,6 +158,7 @@ public class OpenAiApiUtil {
         String payload = gson.toJson(request);
         try {
             JsonNode root = JSON_MAPPER.readTree(payload);
+            OpenAiToolSchemaJsonUtil.flattenGsonSchemaExtensions(root);
             if (root instanceof ObjectNode && !Boolean.TRUE.equals(request.getStream())) {
                 // OpenAI-compatible providers reject stream_options on regular
                 // completions. Some clients send it unconditionally.

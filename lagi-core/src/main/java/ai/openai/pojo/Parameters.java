@@ -11,7 +11,8 @@ import java.util.List;
 import java.util.Map;
 @Data
 public class Parameters {
-    private String type;
+    /** JSON Schema permits either one type or a union such as ["object", "null"]. */
+    private Object type;
     private Map<String, Property> properties;
     private List<String> required = new ArrayList<>();
     private Object additionalProperties = false;

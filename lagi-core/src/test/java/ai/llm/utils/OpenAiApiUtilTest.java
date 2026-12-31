@@ -165,6 +165,26 @@ class OpenAiApiUtilTest {
     }
 
     @Test
+    void restoresNestedJsonSchemaExtensionsBeforeProviderSerialization() throws Exception {
+        String requestJson = "{\"model\":\"google/gemini-4-neon\","
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"find it\"}],"
+                + "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"notion_search\","
+                + "\"parameters\":{\"type\":\"object\","
+                + "\"$defs\":{\"record\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}}},"
+                + "\"properties\":{\"query\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"null\"}]},"
+                + "\"record\":{\"$ref\":\"#/$defs/record\"}}}}}]}";
+        ChatCompletionRequest request = MAPPER.readValue(requestJson, ChatCompletionRequest.class);
+
+        JsonNode payload = MAPPER.readTree(OpenAiApiUtil.serializeChatCompletionRequest(request));
+        JsonNode parameters = payload.path("tools").get(0).path("function").path("parameters");
+
+        assertFalse(payload.toString().contains("schemaExtensions"));
+        assertTrue(parameters.path("$defs").path("record").path("properties").has("id"));
+        assertTrue(parameters.path("properties").path("query").path("anyOf").isArray());
+        assertEquals("#/$defs/record", parameters.path("properties").path("record").path("$ref").asText());
+    }
+
+    @Test
     void configuresAllStreamingTimeouts() {
         OkHttpClient client = OpenAiApiUtil.createStreamingClient(600, null);
 

@@ -950,7 +950,13 @@ public class LlmApiServlet extends BaseServlet {
                         String msg = gson.toJson(filter);
                         outputChunk(out, msg);
                         chatCompletionChoice.setFinish_reason(finishReason);
-                        chatCompletionChoice.getDelta().setContent("");
+                        if (chatCompletionChoice.getDelta() != null) {
+                            chatCompletionChoice.getDelta().setContent("");
+                            // Tool arguments were already emitted in the frame
+                            // above. Repeating them alongside finish_reason makes
+                            // protocol bridges append the JSON arguments twice.
+                            chatCompletionChoice.getDelta().setTool_calls(null);
+                        }
 //                        chatCompletionChoice.getMessage().setContent("");
                         msg = gson.toJson(filter);
                         outputChunk(out, msg);

@@ -2,6 +2,7 @@ package ai.llm.responses;
 
 import ai.llm.pojo.LlmApiResponse;
 import ai.llm.utils.OpenAiApiUtil;
+import ai.llm.utils.OpenAiToolSchemaJsonUtil;
 import ai.openai.pojo.ThinkingParameters;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -99,6 +100,7 @@ public final class OpenAiResponsesApiUtil {
 
     private static String normalizeSchemaJson(String json) {
         JsonElement root = JsonParser.parseString(json);
+        OpenAiToolSchemaJsonUtil.flattenGsonSchemaExtensions(root);
         if (root.isJsonObject() && root.getAsJsonObject().keySet().stream().anyMatch(ThinkingParameters::isThinkingParameter)) {
             // Provider options are opaque, even when they contain names used by JSON Schema.
             for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject().entrySet()) {

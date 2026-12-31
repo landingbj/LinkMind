@@ -74,8 +74,8 @@ public class ApikeyUtil {
         return result;
     }
 
-    private static final LRUCache<String, ApiKeyValidationResponse.LandingKeyState> landingKeyCache =
-            new LRUCache<>(1000);
+    private static final LandingKeyCache landingKeyCache =
+            new LandingKeyCache(System::nanoTime, ApikeyUtil::validateLandingKeyWithSaas);
 
     /**
      * Whether the key belongs to LinkMind SaaS. This deliberately returns true
@@ -94,14 +94,13 @@ public class ApikeyUtil {
     }
 
     /**
-     * The asynchronous billing response calls this as soon as a charge makes
-     * the account non-positive. Subsequent requests are rejected from memory,
-     * without another model call or a synchronous SaaS round trip.
+     * Block a key when asynchronous billing reports it disabled. After the
+     * short block expires, the next request checks SaaS for a possible recharge.
      */
     public static void markLandingKeyInactive(String apiKey) {
         String normalized = normalizeApiKey(apiKey);
         if (normalized != null) {
-            landingKeyCache.put(normalized, ApiKeyValidationResponse.LandingKeyState.INACTIVE);
+            landingKeyCache.markInactive(normalized);
         }
     }
 
@@ -121,10 +120,10 @@ public class ApikeyUtil {
         if (normalized == null) {
             return ApiKeyValidationResponse.LandingKeyState.UNKNOWN;
         }
-        ApiKeyValidationResponse.LandingKeyState cached = landingKeyCache.get(normalized);
-        if (cached != null) {
-            return cached;
-        }
+        return landingKeyCache.resolve(normalized);
+    }
+
+    private static ApiKeyValidationResponse.LandingKeyState validateLandingKeyWithSaas(String normalized) {
         Map<String, String> requestBody = new HashMap<>();
         requestBody.put("apiKey", normalized);
         String jsonBody = gson.toJson(requestBody);
@@ -135,10 +134,6 @@ public class ApikeyUtil {
             ApiKeyValidationResponse.LandingKeyState state = ApiKeyValidationResponse.landingKeyState(response);
             MultimodalTraceUtil.logCurrentEvent("saas-key-validation-result", AiGlobal.SAAS_URL + SAAS_API_KEY_VALIDATE_PATH,
                     state.name().toLowerCase());
-            if (state == ApiKeyValidationResponse.LandingKeyState.ACTIVE
-                    || state == ApiKeyValidationResponse.LandingKeyState.INACTIVE) {
-                landingKeyCache.put(normalized, state);
-            }
             return state;
         } catch (Exception e) {
             MultimodalTraceUtil.logCurrentEvent("saas-key-validation-error", AiGlobal.SAAS_URL + SAAS_API_KEY_VALIDATE_PATH,

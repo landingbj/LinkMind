@@ -273,6 +273,20 @@ public class OpenAIStandardAdapter extends ModelService implements ILlmAdapter {
     @Override
     protected void setDefaultField(ChatCompletionRequest request) {
         super.setDefaultField(request);
+        // Nexrouter routes are registered under a backend-qualified ID so
+        // they can coexist with a direct OpenAI adapter for the same model.
+        // That ID is internal to LinkMind; Nexrouter must receive its native
+        // model name (for example, "gpt-5.4").
+        String backend = StrUtil.trimToNull(getBackend());
+        String nativeModel = StrUtil.trimToNull(getModel());
+        String requestModel = StrUtil.trimToNull(request.getModel());
+        if (backend != null && nativeModel != null && requestModel != null) {
+            String registrationPrefix = backend + "/";
+            if (requestModel.regionMatches(true, 0, registrationPrefix, 0, registrationPrefix.length())
+                    && nativeModel.equals(requestModel.substring(registrationPrefix.length()))) {
+                request.setModel(nativeModel);
+            }
+        }
         if(request.getModel().startsWith("gpt")) {
             ResponsesChatCompletionConverter.fixupFunctionCallId(request);
         }

@@ -59,6 +59,42 @@ class LandingAdapterTest {
         assertEquals("google/gemini-3.8-flash", result.getModel());
     }
 
+    @Test
+    void finalServerSaasOpenAiAliasUsesNexrouterAndLeavesDirectOpenAiProviderAlone() {
+        RecordingAdapter directOpenAi = new RecordingAdapter();
+        directOpenAi.setType("OpenAI");
+        directOpenAi.setModel("gpt-5.4");
+        directOpenAi.setApiAddress("http://localhost:18090/openai/v1/responses");
+        directOpenAi.setApiKey("direct-openai-key");
+        RecordingAdapter nexrouterOpenAi = new RecordingAdapter();
+        nexrouterOpenAi.setType("NexrouterOpenAI");
+        nexrouterOpenAi.setBackend("chatgpt-nexrouter");
+        nexrouterOpenAi.setModel("gpt-5.4");
+        nexrouterOpenAi.setApiAddress("https://api.nexrouter.ai/v1/chat/completions");
+        nexrouterOpenAi.setApiKey("nexrouter-key");
+        LlmManager.getInstance().register("gpt-5.4-direct", directOpenAi);
+        LlmManager.getInstance().register("NexrouterOpenAI/gpt-5.4", nexrouterOpenAi);
+
+        LandingAdapter landing = finalServerAdapter();
+        ChatCompletionRequest request = request("openai/gpt-5.4");
+        request.setSelectedBackendApiKey("box-saas-key");
+
+        ChatCompletionResult result = landing.completions(request);
+
+        assertEquals(1, nexrouterOpenAi.completionCalls);
+        assertEquals(0, directOpenAi.completionCalls);
+        assertEquals("gpt-5.4", nexrouterOpenAi.lastModel);
+        assertEquals("nexrouter-key", nexrouterOpenAi.lastApiKey);
+        assertEquals("openai/gpt-5.4", result.getModel());
+
+        ChatCompletionRequest rawAliasRequest = request("gpt-5.4");
+        rawAliasRequest.setSelectedBackendApiKey("box-saas-key");
+        ChatCompletionResult rawAliasResult = landing.completions(rawAliasRequest);
+        assertEquals(2, nexrouterOpenAi.completionCalls);
+        assertEquals(0, directOpenAi.completionCalls);
+        assertEquals("gpt-5.4", rawAliasResult.getModel());
+    }
+
     private LandingAdapter finalServerAdapter() {
         ConfigUtil.setAppHost(null);
         ConfigUtil.APP_CONTAINER_URL = "http://localhost:25007";

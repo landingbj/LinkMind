@@ -13,11 +13,13 @@ import ai.image.adapter.ImageEnhanceAdapter;
 import ai.llm.adapter.ILlmAdapter;
 import ai.llm.routing.BringYourOwnKeyRouter;
 import ai.llm.responses.ResponseProtocolUtil;
+import ai.llm.responses.ResponseProtocolConstants;
 import ai.llm.service.BillingModelRegistry;
 import ai.wrapper.IWrapper;
 import ai.ocr.IOcr;
 import ai.oss.UniversalOSS;
 import ai.translate.adapter.TranslateAdapter;
+import ai.utils.YmlLoader;
 import ai.video.adapter.Image2VideoAdapter;
 import ai.video.adapter.Text2VideoAdapter;
 import ai.video.adapter.Video2EnhanceAdapter;
@@ -102,6 +104,105 @@ public class MultimodalAIManager {
                 register(modelNameList, TranslateManager.getInstance(), (TranslateAdapter) modelService, modelFunctions.getTranslate());
             }
         });
+        registerConfiguredNexrouterOpenAiModels(models);
+    }
+
+    /**
+     * Register GPT Nexrouter routes directly from the loaded model config.
+     * GPT is a cloud route even when no matching function.yml backend exists;
+     * relying on the generic chat-backend merge can silently leave it out of
+     * LlmManager, which makes SaaS-key requests fail before reaching Nexrouter.
+     */
+    private static void registerConfiguredNexrouterOpenAiModels(List<Backend> models) {
+        List<Backend> registrationConfigs = models == null
+                ? new ArrayList<Backend>() : new ArrayList<Backend>(models);
+        boolean containsGptNexrouter = registrationConfigs.stream()
+                .anyMatch(MultimodalAIManager::isConfiguredNexrouterOpenAi);
+        if (!containsGptNexrouter) {
+            // Some deployed lagi.yml files keep model providers inline and do
+            // not set include_models. model.yml is still installed beside it,
+            // so read only the GPT Nexrouter block from that file as a scoped
+            // fallback instead of changing or overwriting server config.
+            List<Backend> supplemental = YmlLoader.loaderProperties("model.yml", "models",
+                    new cn.hutool.core.lang.TypeReference<List<Backend>>() {});
+            if (supplemental != null) {
+                registrationConfigs.addAll(supplemental);
+            }
+        }
+        if (registrationConfigs.isEmpty()) {
+            return;
+        }
+        for (Backend config : registrationConfigs) {
+            if (config == null || !Boolean.TRUE.equals(config.getEnable())
+                    || !isConfiguredNexrouterOpenAi(config)) {
+                continue;
+            }
+            String backend = StrUtil.trimToEmpty(config.getName());
+            if (StrUtil.isBlank(config.getDriver()) || StrUtil.isBlank(config.getModel())
+                    || !StrUtil.trimToEmpty(config.getApiAddress()).toLowerCase(Locale.ROOT)
+                    .startsWith("https://api.nexrouter.ai/")) {
+                log.warn("Skipping configured GPT Nexrouter route because driver, model, or Nexrouter URL is missing; backend={}",
+                        backend);
+                continue;
+            }
+
+            try {
+                ModelService configured = createAdapter(config.getDriver());
+                if (!(configured instanceof ILlmAdapter)) {
+                    log.warn("Skipping configured GPT Nexrouter route because its driver is not a chat adapter; backend={}, driver={}",
+                            backend, config.getDriver());
+                    continue;
+                }
+                BeanUtil.copyProperties(config, configured, CopyOptions.create(null, true));
+                configured.setBackend(backend);
+                configured.setEnable(true);
+                configured.setType(StrUtil.isBlank(configured.getType()) ? "OpenAI" : configured.getType());
+                if (BringYourOwnKeyRouter.configuredKey(configured) == null) {
+                    log.warn("Skipping configured GPT Nexrouter route because no upstream credential is configured; backend={}",
+                            backend);
+                    continue;
+                }
+
+                for (String modelName : config.getModel().split(",")) {
+                    String nativeModel = StrUtil.trimToEmpty(modelName);
+                    if (StrUtil.isBlank(nativeModel)) {
+                        continue;
+                    }
+                    String registrationKey = backend + "/" + nativeModel;
+                    if (LlmManager.getInstance().getAdapter(registrationKey) != null) {
+                        continue;
+                    }
+                    ModelService modelAdapter = cloneModelService(configured);
+                    if (!(modelAdapter instanceof ILlmAdapter)) {
+                        continue;
+                    }
+                    modelAdapter.setBackend(backend);
+                    modelAdapter.setModel(nativeModel);
+                    modelAdapter.setEnable(true);
+                    modelAdapter.setProtocol(ResponseProtocolConstants.RESPONSE);
+                    if (modelAdapter.getPriority() == null) {
+                        modelAdapter.setPriority(120);
+                    }
+                    LlmManager.getInstance().register(registrationKey, (ILlmAdapter) modelAdapter);
+                    log.info("Registered GPT Nexrouter model directly from config backend={}, model={}, registrationKey={}",
+                            backend, nativeModel, registrationKey);
+                }
+            } catch (Exception e) {
+                log.error("Failed to register configured GPT Nexrouter routes; backend={}", backend, e);
+            }
+        }
+    }
+
+    private static boolean isConfiguredNexrouterOpenAi(Backend config) {
+        if (config == null) {
+            return false;
+        }
+        String name = StrUtil.trimToEmpty(config.getName());
+        String type = StrUtil.trimToEmpty(config.getType());
+        String apiAddress = StrUtil.trimToEmpty(config.getApiAddress()).toLowerCase(Locale.ROOT);
+        return "chatgpt-nexrouter".equalsIgnoreCase(name)
+                || ("NexrouterOpenAI".equalsIgnoreCase(type)
+                && apiAddress.startsWith("https://api.nexrouter.ai/"));
     }
 
     private static boolean isTokenChargeEnabled(ModelFunctions modelFunctions) {
@@ -113,19 +214,41 @@ public class MultimodalAIManager {
     @SuppressWarnings("unchecked")
     private static <T> void registerChatModels(List<String> modelNames, AIManager<T> aiManager, T adapter, List<Backend> functions) {
         try {
-            if (functions == null) {
-                return;
-            }
             ModelService original = (ModelService) adapter;
             for (String modelName : modelNames) {
-                Backend functionConfig = functions.stream()
+                boolean nexrouterCloud = BringYourOwnKeyRouter.isNexrouterCloudModel(original);
+                boolean nexrouterOpenAi = BringYourOwnKeyRouter.isNexrouterOpenAi(original)
+                        || (nexrouterCloud && "OpenAI".equalsIgnoreCase(original.getType()));
+                Backend functionConfig = functions == null ? null : functions.stream()
                         .filter(Objects::nonNull)
                         .filter(func -> Boolean.TRUE.equals(func.getEnable()))
                         .filter(func -> StrUtil.equals(func.getBackend(), original.getBackend()))
                         .filter(func -> StrUtil.isBlank(func.getModel()) || StrUtil.equals(func.getModel(), modelName))
                         .findFirst()
                         .orElse(null);
+                if (functionConfig == null && nexrouterCloud) {
+                    // Keep configured Nexrouter models callable even if the
+                    // chat backend list uses a different backend label. The
+                    // model block itself is the source of the upstream URL
+                    // and credential. GPT uses Responses; other Nexrouter
+                    // models retain their configured protocol and priority.
+                    functionConfig = new Backend();
+                    functionConfig.setBackend(StrUtil.isBlank(original.getBackend())
+                            ? "chatgpt-nexrouter" : original.getBackend().trim());
+                    functionConfig.setEnable(true);
+                    functionConfig.setStream(true);
+                    functionConfig.setProtocol(nexrouterOpenAi ? ResponseProtocolConstants.RESPONSE
+                            : ResponseProtocolUtil.normalize(original.getProtocol()));
+                    functionConfig.setPriority(original.getPriority() == null
+                            ? (nexrouterOpenAi ? 120 : 10) : original.getPriority());
+                    log.warn("Using Nexrouter chat registration fallback for backend={}, model={}, type={}",
+                            functionConfig.getBackend(), modelName, original.getType());
+                }
                 if (functionConfig == null) {
+                    if (nexrouterCloud) {
+                        log.warn("Nexrouter model was not registered because fallback registration failed backend={}, model={}",
+                                original.getBackend(), modelName);
+                    }
                     continue;
                 }
                 ModelService cloned = cloneModelService(original);
@@ -136,7 +259,22 @@ public class MultimodalAIManager {
                 BeanUtil.copyProperties(functionConfig, cloned, CopyOptions.create(null, true));
                 cloned.setModel(modelName);
                 cloned.setProtocol(ResponseProtocolUtil.normalize(cloned.getProtocol()));
-                aiManager.register(modelName, (T) cloned);
+                String registrationKey = modelName;
+                // Nexrouter can serve a model ID that is also configured on a
+                // direct provider adapter. Keep both adapters registered so
+                // SaaS cloud aliases can select Nexrouter while a caller's
+                // provider key still selects the direct adapter.
+                if (cloned instanceof ModelService && nexrouterOpenAi) {
+                    String backendName = ((ModelService) cloned).getBackend();
+                    if (StrUtil.isNotBlank(backendName)) {
+                        registrationKey = backendName.trim() + "/" + modelName;
+                    }
+                }
+                aiManager.register(registrationKey, (T) cloned);
+                if (nexrouterCloud) {
+                    log.info("Registered Nexrouter model backend={}, model={}, type={}, registrationKey={}",
+                            cloned.getBackend(), modelName, cloned.getType(), registrationKey);
+                }
             }
         } catch (Exception e) {
             log.error("MultimodalAIManager register chat model error", e);

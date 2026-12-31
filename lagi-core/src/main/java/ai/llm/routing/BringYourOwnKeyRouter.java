@@ -6,9 +6,12 @@ import ai.llm.adapter.impl.LandingAdapter;
 import ai.llm.adapter.impl.ProxyLlmAdapter;
 import ai.manager.LlmManager;
 import cn.hutool.core.util.StrUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -19,7 +22,11 @@ import java.util.Set;
  * collapse into one route merely because their native model strings match.
  */
 public final class BringYourOwnKeyRouter {
-    public enum Scope { LOCAL, CLOUD, UPSTREAM }
+    public enum Scope { LOCAL, CLOUD, UPSTREAM, NEXROUTER_CLOUD }
+
+    private static final Logger log = LoggerFactory.getLogger(BringYourOwnKeyRouter.class);
+    private static final String NEXROUTER_OPENAI_TYPE = "NexrouterOpenAI";
+    private static final String NEXROUTER_OPENAI_BACKEND = "chatgpt-nexrouter";
 
     private BringYourOwnKeyRouter() {
     }
@@ -46,6 +53,13 @@ public final class BringYourOwnKeyRouter {
             }
             ModelService service = (ModelService) adapter;
             if (Boolean.FALSE.equals(service.getEnable()) || StrUtil.isBlank(service.getModel())) {
+                continue;
+            }
+            boolean nexrouterCloud = isNexrouterCloudModel(service);
+            if (scope == Scope.NEXROUTER_CLOUD && !nexrouterCloud) {
+                continue;
+            }
+            if (scope != Scope.NEXROUTER_CLOUD && isNexrouterOpenAi(service)) {
                 continue;
             }
             boolean cloud = isLandingAdapter(adapter);
@@ -84,9 +98,65 @@ public final class BringYourOwnKeyRouter {
         return route == null ? null : route.adapter;
     }
 
+    /** Resolves a SaaS cloud alias to its configured Nexrouter adapter. */
+    public static ILlmAdapter upstreamForCloudAlias(String model) {
+        if (StrUtil.isBlank(model)) {
+            return null;
+        }
+        String requested = model.trim();
+        Route route = findRoute(nexrouterCloudRoutes(), requested, true);
+        if (route != null) {
+            return route.adapter;
+        }
+        return upstream(requested);
+    }
+
+    public static boolean isNexrouterOpenAi(ModelService service) {
+        return service != null && (NEXROUTER_OPENAI_TYPE.equalsIgnoreCase(service.getType())
+                || NEXROUTER_OPENAI_BACKEND.equalsIgnoreCase(service.getBackend()));
+    }
+
+    public static boolean isNexrouterCloudModel(ModelService service) {
+        if (service == null) {
+            return false;
+        }
+        if (isNexrouterOpenAi(service)) {
+            return true;
+        }
+        String apiAddress = StrUtil.trimToEmpty(service.getApiAddress()).toLowerCase(Locale.ROOT);
+        return apiAddress.startsWith("https://api.nexrouter.ai/")
+                || apiAddress.startsWith("http://api.nexrouter.ai/");
+    }
+
+    private static String nexrouterCloudAlias(ModelService service, String model) {
+        String provider = isNexrouterOpenAi(service) ? "OpenAI" : StrUtil.trimToEmpty(service.getType());
+        return StrUtil.isBlank(provider) ? model : provider + "/" + model;
+    }
+
+    /** Public provider aliases for every model configured against Nexrouter. */
+    private static Map<String, ILlmAdapter> nexrouterCloudRoutes() {
+        Map<String, ILlmAdapter> result = new LinkedHashMap<String, ILlmAdapter>();
+        for (ILlmAdapter adapter : routes(Scope.NEXROUTER_CLOUD, null).values()) {
+            if (adapter instanceof ModelService) {
+                ModelService service = (ModelService) adapter;
+                String model = nativeModel(adapter);
+                if (StrUtil.isNotBlank(model)) {
+                    result.put(nexrouterCloudAlias(service, model), adapter);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static Map<String, ILlmAdapter> configuredCloudRoutes(String cloudBackend) {
+        Map<String, ILlmAdapter> result = new LinkedHashMap<String, ILlmAdapter>(routes(Scope.CLOUD, cloudBackend));
+        result.putAll(nexrouterCloudRoutes());
+        return result;
+    }
+
     /** Cloud catalogue exposed to a SaaS key. */
     public static Set<String> configuredCloudModels(String cloudBackend) {
-        return withUniqueRawAliases(routes(Scope.CLOUD, cloudBackend));
+        return withUniqueRawAliases(configuredCloudRoutes(cloudBackend));
     }
 
     /** Direct-provider catalogue exposed to a caller-owned vendor key. */
@@ -119,8 +189,41 @@ public final class BringYourOwnKeyRouter {
     }
 
     public static String resolveCloudModelAlias(String model, String cloudBackend) {
-        Route route = findRoute(routes(Scope.CLOUD, cloudBackend), model, true);
+        Route route = findRoute(configuredCloudRoutes(cloudBackend), model, true);
         return route == null ? null : route.publicId;
+    }
+
+    /** Returns the internal registration key for a Nexrouter cloud route. */
+    public static String resolveNexrouterRegistrationId(String model) {
+        if (StrUtil.isBlank(model)) {
+            return null;
+        }
+        String requested = model.trim();
+        Route route = findRoute(nexrouterCloudRoutes(), requested, true);
+        ILlmAdapter adapter = route == null ? null : route.adapter;
+        if (!(adapter instanceof ModelService)) {
+            return null;
+        }
+        ModelService service = (ModelService) adapter;
+        if (StrUtil.isBlank(service.getModel())) {
+            return null;
+        }
+        String modelName = service.getModel().trim();
+        String[] registrationIds = new String[] {
+                StrUtil.isBlank(service.getBackend()) ? null : service.getBackend().trim() + "/" + modelName,
+                NEXROUTER_OPENAI_BACKEND + "/" + modelName,
+                NEXROUTER_OPENAI_TYPE + "/" + modelName,
+                modelName
+        };
+        LlmManager manager = LlmManager.getInstance();
+        for (String registrationId : registrationIds) {
+            if (registrationId != null && manager.getAdapter(registrationId) == adapter) {
+                return registrationId;
+            }
+        }
+        log.warn("Nexrouter model {} is active but its registration key could not be resolved; backend={}",
+                modelName, service.getBackend());
+        return null;
     }
 
     /** Returns the configured box-to-cloud SaaS key for the selected cloud model. */
@@ -157,8 +260,7 @@ public final class BringYourOwnKeyRouter {
         if (StrUtil.isBlank(model)) {
             return false;
         }
-        Route route = findRoute(routes(Scope.CLOUD, null), model, false);
-        return route != null && (model.indexOf('/') >= 0 || model.equals(route.publicId));
+        return findRoute(configuredCloudRoutes(null), model, true) != null;
     }
 
     public static Decision resolve(String model, String apiKey) {
@@ -176,7 +278,7 @@ public final class BringYourOwnKeyRouter {
     /** Retained for focused adapter unit tests and compatibility callers. */
     public static Decision resolve(String model, String apiKey, ILlmAdapter adapter) {
         if (StrUtil.isBlank(model) || StrUtil.isBlank(apiKey) || adapter == null
-                || isConfiguredCloudModel(model) || model.indexOf('/') >= 0
+                || model.indexOf('/') >= 0
                 || !isDirectProviderAdapter(adapter)) {
             return Decision.notApplicable();
         }

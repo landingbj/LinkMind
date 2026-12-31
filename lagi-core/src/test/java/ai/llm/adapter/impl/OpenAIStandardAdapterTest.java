@@ -7,6 +7,9 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
 import java.io.OutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -14,12 +17,43 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OpenAIStandardAdapterTest {
+
+    @Test
+    void sendsNativeModelForBackendQualifiedNexrouterRegistration() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            requestBody.set(new String(readRequestBody(exchange.getRequestBody()), StandardCharsets.UTF_8));
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(successfulStream().getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.start();
+
+        try {
+            OpenAIStandardAdapter adapter = adapter(server);
+            adapter.setBackend("chatgpt-nexrouter");
+            adapter.setModel("gpt-5.4");
+            ChatCompletionRequest request = streamRequest();
+            request.setModel("chatgpt-nexrouter/gpt-5.4");
+
+            adapter.streamCompletions(request).timeout(5, TimeUnit.SECONDS).toList().blockingGet();
+
+            assertTrue(requestBody.get().contains("\"model\":\"gpt-5.4\""));
+            assertFalse(requestBody.get().contains("chatgpt-nexrouter/gpt-5.4"));
+        } finally {
+            server.stop(0);
+        }
+    }
 
     @Test
     void retriesOnceWhenFirstStreamContainsOnlyEmptyDeltas() throws Exception {
@@ -142,6 +176,17 @@ class OpenAIStandardAdapterTest {
                 + "data: {\"id\":\"successful-retry\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"图片中的模型支持图文理解。\"},\"finish_reason\":null}]}\n\n"
                 + "data: {\"id\":\"successful-retry\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
                 + "data: [DONE]\n\n";
+    }
+
+    private byte[] readRequestBody(InputStream input) throws IOException {
+        try (InputStream request = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int read;
+            while ((read = request.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            return output.toByteArray();
+        }
     }
 
 }

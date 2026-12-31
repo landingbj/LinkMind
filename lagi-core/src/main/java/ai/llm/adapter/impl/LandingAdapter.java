@@ -71,7 +71,7 @@ public class LandingAdapter extends OpenAIStandardAdapter {
         if (!isFinalServer() || request == null) {
             return null;
         }
-        ILlmAdapter target = BringYourOwnKeyRouter.upstream(request.getModel());
+        ILlmAdapter target = BringYourOwnKeyRouter.upstreamForCloudAlias(request.getModel());
         if (target == null || !(target instanceof ModelService)) {
             throw new RRException(LLMErrorConstants.NO_AVAILABLE_MODEL,
                     "{\"error\":\"No configured upstream for model: " + request.getModel() + ".\"}");

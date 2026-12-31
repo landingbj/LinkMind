@@ -825,15 +825,22 @@ public class LlmApiServlet extends BaseServlet {
                             "The requested model is not registered with a valid SaaS billing price.");
                 }
             }
-            String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(chatCompletionRequest.getModel(),
+            String requestedModel = chatCompletionRequest.getModel();
+            String cloudModel = BringYourOwnKeyRouter.resolveCloudModelAlias(requestedModel,
                     localConfig.getCloudBackend());
+            String nexrouterRegistrationId = BringYourOwnKeyRouter.resolveNexrouterRegistrationId(
+                    cloudModel == null ? requestedModel : cloudModel);
             if (cloudModel != null) {
                 chatCompletionRequest.setModel(cloudModel);
             } else if (chatCompletionRequest.getModel() != null
-                    && !chatCompletionRequest.getModel().contains("/")) {
+                    && !chatCompletionRequest.getModel().contains("/")
+                    && nexrouterRegistrationId == null) {
                 return writeRequestRoutingError(resp, chatCompletionRequest, HttpServletResponse.SC_BAD_REQUEST,
                         LLMErrorConstants.INVALID_REQUEST_ERROR,
                         "This LinkMind API key requires a configured cloud model alias for the requested model.");
+            }
+            if (nexrouterRegistrationId != null) {
+                chatCompletionRequest.setModel(nexrouterRegistrationId);
             }
             if (billingModel != null) {
                 chatCompletionRequest.setBillingModelId(billingModel.getModelId());
@@ -847,11 +854,12 @@ public class LlmApiServlet extends BaseServlet {
                 }
                 streamOptions.put("include_usage", true);
             }
-            // Stage 2 is user-owned SaaS access: the submitted LinkMind key,
-            // not the box's configured Landing key, is forwarded to cloud.
-            // Stage 3 deliberately sets a different selected key below.
-            chatCompletionRequest.setSelectedBackendApiKey(apiKey);
-            chatCompletionRequest.setUseCallerProvidedApiKey(true);
+            // The SaaS key authenticates and bills the caller. Nexrouter uses
+            // the server's configured GPT-group key; other cloud routes keep
+            // forwarding the SaaS key to their Landing endpoint.
+            chatCompletionRequest.setSelectedBackendApiKey(
+                    nexrouterRegistrationId == null ? apiKey : null);
+            chatCompletionRequest.setUseCallerProvidedApiKey(nexrouterRegistrationId == null);
             chatCompletionRequest.setRouteSource("cloud_saas");
             return true;
         }
